@@ -1,0 +1,9 @@
+__DOMAIN__ {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
+	log {
+		output file /var/log/caddy/homescafe.log
+	}
+}

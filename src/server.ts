@@ -1,0 +1,50 @@
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { config } from "./config.ts";
+import { createServer } from "./mcp.ts";
+import { widgetHtml } from "./widget.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID",
+  "Access-Control-Expose-Headers": "Mcp-Session-Id",
+};
+
+function withCors(res: Response): Response {
+  for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+  return res;
+}
+
+/** Stateless MCP: a fresh server + transport per request. No sessions to lose on restart. */
+async function handleMcp(req: Request): Promise<Response> {
+  const server = createServer();
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(req);
+  } finally {
+    // JSON responses are complete once handleRequest resolves.
+    void transport.close();
+    void server.close();
+  }
+}
+
+const httpServer = Bun.serve({
+  port: config.port,
+  idleTimeout: 120,
+  routes: {
+    "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), cacheOnly: config.cacheOnly }),
+    // Dev convenience: view the bare widget in a browser.
+    "/widget-preview": async () => new Response(await widgetHtml(), { headers: { "Content-Type": "text/html" } }),
+  },
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/mcp") {
+      if (req.method === "OPTIONS") return withCors(new Response(null, { status: 204 }));
+      return withCors(await handleMcp(req));
+    }
+    return new Response("Not found", { status: 404 });
+  },
+});
+
+console.log(`HomesCafe MCP listening on http://localhost:${httpServer.port}/mcp (public: ${config.publicUrl})`);

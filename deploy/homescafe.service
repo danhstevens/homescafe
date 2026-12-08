@@ -1,0 +1,26 @@
+[Unit]
+Description=HomesCafe MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=homescafe
+Group=homescafe
+WorkingDirectory=/opt/homescafe/app
+# .env holds API keys; the variables below override anything it sets.
+EnvironmentFile=/opt/homescafe/app/.env
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=CACHE_PATH=/opt/homescafe/data/cache.sqlite
+Environment=PUBLIC_URL=https://__DOMAIN__
+ExecStart=/usr/local/bin/bun src/server.ts
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/homescafe/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
