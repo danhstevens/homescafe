@@ -1,15 +1,152 @@
-# homescafe
+# HomesCafe
 
-To install dependencies:
+A ChatGPT app that finds US homes by any criteri.
+
+> "3+ beds under $750K in Denver, under 30 minutes to Union Station at rush hour, not in a flood zone, near a trailhead, with a garage, on a quiet street."
+
+HomesCafe turns a sentence like that into a list of criteria, checks every home in the area against each one with real data, and returns a ranked shortlist: met, missed or unknown, with the evidence and where it came from.
+
+**Server:** `https://45-77-6-101.sslip.io/mcp`
+
+---
+
+## Try it in ChatGPT
+
+Works on a free ChatGPT account. Adding a custom server is web-only, at [chatgpt.com](https://chatgpt.com). Once added, it also works in the ChatGPT desktop app; if the app was open, quit and reopen it so HomesCafe appears under `@`.
+
+1. Open **Plugins** ([chatgpt.com/plugins](https://chatgpt.com/plugins)), select the **+** button, then **Add custom MCP server**.
+2. Name it `HomesCafe`. Under **Connection**, enter `https://45-77-6-101.sslip.io/mcp`. HomesCafe has no sign-in, so leave authentication off.
+3. Tick **I understand and want to continue**, select **Create as a plugin**, and check that it lists three tools: `search_homes`, `get_home_details` and `compare_homes`.
+4. Start a new chat, type `@`, pick **HomesCafe**, and describe the home you want. Some starting points:
+   - *Denver, 3+ beds under $750K, under 30 min to Union Station at rush hour, not in a flood zone, near a trailhead, garage, quiet street*
+   - *2-bed rentals in Austin under $2,500, a 20-minute bike ride from UT, walkable to a grocery store*
+   - *Single-story homes with a pool near a park in Phoenix 85018, including ones that aren't for sale*
+
+Editing criteria, applying a relaxation or comparing homes in the widget doesn't need another message. If a later chat message should search again, @-mention HomesCafe again.
+
+There's also a packaged plugin (`scripts/package-plugin.sh` builds `dist/homescafe-plugin.zip` with the manifest, icon and an onboarding skill).
+
+---
+
+## The idea: "any criteria" means three kinds of criteria
+
+The brief's key words are *any criteria*. Real home searches mix three kinds, and most products only handle the first:
+
+| Tier | Examples | How HomesCafe checks it |
+| --- | --- | --- |
+| **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story | Straight from the listing, or from public property records for features listings don't carry |
+| **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap |
+| **Judged** | quiet street, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, labeled as a proxy) |
+
+Three rules follow from that:
+
+1. **The model interprets; the server checks deterministically.** ChatGPT turns your words into a structured criteria ledger. The server evaluates every home against it and returns evidence. Whether a home fits never depends on the model's impression of it.
+2. **Show the work.** Every criterion is visible in the widget with how it's checked. Every home has a receipt per criterion. Nothing you asked for is silently dropped: a criterion HomesCafe can't check still appears, marked "can't verify", so you know it was heard.
+3. **Unknown is an answer.** A listing that doesn't state its HOA fee isn't treated as $0 HOA. A home outside FEMA's mapped panels is "unmapped", not "safe". An unknown never counts as a pass, and the model is told never to fill one in from general knowledge.
+
+## Must-haves and nice-to-haves
+
+Each criterion is either a **filter** (must-have: homes that miss it are out) or a **preference** (nice-to-have: it raises a home's rank, weighted 1–5). The model only makes something a filter when you used hard language ("must", "at least", "under", "no more than"); everything else starts as a preference.
+
+You can flip any criterion between the two, or remove it in the widget. The search re-runs without another chat turn, and refinements are served from cache.
+
+Ranking: homes that meet every must-have (verified, not just "not disproven") come first, then by fit score, then by fewer unknowns. At equal fit, homes you can act on today (listed) come before ones that aren't for sale.
+
+## Near misses and "what would open this up"
+
+Real buyers trade off, so HomesCafe shows two things a filter UI can't:
+
+- **Near misses:** homes that miss exactly one must-have, labeled with what they miss and by how much ("$18K over budget", "4 min over", "1 bed short"). The list is interleaved across the missed filters, so you see each kind of trade-off rather than six homes over budget.
+- **Relaxations with real counts:** for each must-have, how many more homes would fit if you loosened just that one by a natural step, or made it a nice-to-have: "Raise budget to $825K: +12 homes", "Make 'garage' a nice-to-have: +7". Counts come from homes actually checked, not estimates; when the original fetch was itself narrowed by that filter, the count is shown as "at least". One tap applies it.
+
+## Beyond the basic search
+
+- **Two commutes.** Households rarely have one anchor. "Under 30 min for me to Union Station and under 40 for my partner to Anschutz" is two commute criteria, each checked and shown on the map.
+- **Price context.** For listed homes: asking $/sqft against the median of similar listings (same ZIP and type first, widening only if there aren't enough), days on market against typical, and an earlier listing at a different price. Clearly labeled as a comparison with similar listings, not an appraisal. Outliers that look like bad data are flagged and kept out of "best value" answers.
+- **Compare.** Tick 2–4 homes, or ask "compare the first two". You get a side-by-side table: basics, price context, each of your criteria with the same receipts, public-record features, and surroundings (flood zone, nearest major road, grocery, park, school, rail station), with the best value in each row marked and an "only differences" switch.
+- **Homes that aren't for sale.** Results don't have to be for sale. With "include homes that aren't for sale", HomesCafe also searches public property records, so you see every home that fits, with the ones you can buy or rent today marked. Those homes have no asking price; any price shown is labeled as an estimate.
+- **Follow-ups in chat.** Every tool result is also useful as text, so ChatGPT can answer "which of these is closest to work?" from the results without searching again. "Tell me more about this one" fetches one home's full details.
+
+## Fair housing
+
+The Fair Housing Act prohibits steering by race, color, religion, national origin, sex, disability or familial status, and many states add source of income. HomesCafe won't search, rank or comment on who lives somewhere, including indirect asks like "lots of young professionals" or "no section 8".
+
+This is enforced in two places:
+
+1. **The model's instructions** (the first lines of the server instructions, plus an onboarding skill) tell it to decline such criteria and offer lawful, objective ones instead: a specific place, parks, playgrounds, schools by name.
+2. **A server-side backstop.** If a demographic criterion arrives anyway, the server keeps it visible in the ledger as **Not used**, with the reason and a suggestion, and never applies it. Keeping it visible matters: silently dropping it would hide the decision from the user.
+
+There's no crime data in the app. Crime statistics are a common demographic proxy, and doing that responsibly needs further consideration.
+
+## Data sources and their limits
+
+| Data | Source | Limits, and how HomesCafe handles them |
+| --- | --- | --- |
+| Listings (sale and long-term rental) | [RentCast](https://www.rentcast.io/api) API | No photos or descriptions. Up to 2,000 listings per area per search; when an area has more, the result says so. Listing history shows relists, not price cuts within one listing. |
+| Garage, pool, fireplace, central air, stories, last sale, taxes | RentCast public property records | One API request per home, so they're looked up only for homes about to be shown (up to 30 per search, cached 30 days). Owner names and mailing addresses are stripped before anything is stored. |
+| Homes not for sale, value and rent estimates | RentCast property records and AVM | Estimates are labeled as estimates and never presented as an asking price. |
+| Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **Transit isn't supported yet**: a transit commute shows as "can't check" rather than a guess. |
+| Flood zones | FEMA National Flood Hazard Layer | Areas outside FEMA's mapped panels are "unmapped", which is unknown, not safe. |
+| Parks, trailheads, grocery, schools, rail stations and 11 other place types | OpenStreetMap: a national extract (1.07M places, with outlines for 424K parks, campuses and other areas) | Straight-line distance. Coverage depends on what volunteers have mapped. Schools come without ratings or attendance zones. |
+| Busy roads (the "quiet street" proxy) | US Census TIGER primary and secondary roads | Distance from highways and major roads; a proxy, never presented as a noise measurement. |
+| Geocoding destinations | OpenStreetMap Nominatim | A destination that can't be found makes its criterion unknown instead of guessed. |
+| Photos | Google Street View (when the free metadata check finds imagery) and Esri satellite | See below. |
+| Map | Esri gray canvas tiles, proxied through the server | |
+
+If a source is slow or down, its criteria come back unknown with the reason, and the search still answers. The server waits up to 20 seconds for computed checks, then answers with what it has.
+
+### Photos
+
+Listing photos are licensed through MLSs, and an MLS data license wasn't possible on this timeline. Scraping Zillow or Realtor.com is against their terms and fragile, so instead each home shows a Street View image of the actual address and a satellite view of the lot (which often tells you more about the street and yard than a listing's best angle), plus a one-tap "Search on Zillow" link the user opens themselves. The server never fetches portal pages. A commercial version would license listing photos and descriptions through an MLS feed.
+
+## Cost and reliability
+
+RentCast is the only metered source.
+
+- Listings are cached per area for 24 hours. Near misses, relaxations and later refinements are served from cache.
+- Per-home lookups (records, estimates) run only for homes on screen, are capped per search, and are cached for 30 days.
+
+Everything computed (routes, flood tiles, roads, geocodes) is cached by location for 30 days. After a search has run once, refining it is near-instant.
+
+## How it works
+
+```
+ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM, FEMA, Census, Nominatim, Google
+   │                                  │
+   └── widget (Preact, MCP Apps) ◀────┘  SQLite: cache, request meter, national places extract
+```
+
+- **Server:** Bun + TypeScript, `@modelcontextprotocol/sdk`, zod-validated inputs. Three tools: `search_homes` (renders the widget), `get_home_details`, and `compare_homes` (renders the side-by-side view). The widget calls `search_homes` itself when you edit criteria.
+- **Widget:** Preact, bundled and inlined into one HTML resource. Talks to the host through the MCP Apps bridge, falling back to `window.openai`. Criteria ledger with must-have/nice-to-have toggles, map with price pins and the places criteria are measured from, cards with photos and receipts, near misses, relaxations and compare.
+
+| Path | What's there |
+| --- | --- |
+| `src/mcp.ts` | Tool definitions and the model instructions |
+| `src/search.ts` | Search pipeline: fetch, check, enrich, look up records, rank, near misses, relaxations |
+| `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, relaxations, price context, fair-housing screen |
+| `src/data/` | One module per data source, each cached and failing to "unknown" |
+| `src/compare.ts`, `src/details.ts` | Compare and home-details tools |
+| `widget/` | The ChatGPT widget |
+| `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
+| `plugin/` | Plugin manifest, icon and onboarding skill |
+| `test/` | `bun test` suite (49 tests; no network, no real cache) |
+
+### Running it locally
 
 ```bash
 bun install
+cp .env.example .env        # add a RentCast key; a Google Maps key is optional (Street View)
+bun run dev                 # http://localhost:8787/mcp
+bun test
 ```
 
-To run:
+`/dev/preview?args=<search JSON>` renders the widget outside ChatGPT, and it mimics ChatGPT's host behavior closely enough to catch widget bugs locally. Without the national places extract (`scripts/build-places.sh` builds it on a server with ~15 GB free), place checks fall back to live Overpass queries. `bun scripts/smoke.ts <url>` exercises a running server with the official MCP client.
 
-```bash
-bun run index.ts
-```
+## What I'd build next
 
-This project was created using `bun init` in bun v1.4.2. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+- **Transit and real traffic.** GTFS-based transit times (OpenTripPlanner) and a traffic-aware router for rush hour, replacing the free-flow estimate.
+- **Licensed listing data.** MLS photos and descriptions, which would also make judged criteria like "good light" partly checkable.
+- **Schools.** Attendance zones and ratings, so "in a good school district" becomes a computed criterion rather than a judged one.
+- **Saved searches and "what changed".** New listings and price drops since you last looked, which is when a search turns into a habit.
+- **Real noise data.** The Bureau of Transportation Statistics' national transportation noise map would replace the busy-road proxy.
+- **Self-hosted routing and geocoding.** The public OSRM and Nominatim servers have no uptime guarantee.

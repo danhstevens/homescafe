@@ -8,6 +8,7 @@ test("demographic criteria are declined", () => {
   for (const s of [
     "mostly white neighborhood", "Hispanic area", "no kids nearby", "family-friendly neighborhood",
     "diverse neighborhood", "other Muslims nearby", "young professionals", "no section 8", "Jewish community",
+    "kid-friendly street", "family friendly", "a neighborhood that's family-friendly", "Child-friendly area",
   ]) expect(screenCriterion(s), s).not.toBeNull();
 });
 
@@ -15,6 +16,7 @@ test("objective criteria with similar words are allowed", () => {
   for (const s of [
     "white kitchen", "no white carpet", "near Indian Creek trail", "near a church", "Christian school nearby",
     "single-story", "black appliances", "near a synagogue", "55+ community", "wheelchair accessible",
+    "family-friendly floor plan", "kid-friendly backyard", "near playgrounds", "big backyard for the kids",
   ]) expect(screenCriterion(s), s).toBeNull();
 });
 

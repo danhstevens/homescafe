@@ -8,6 +8,8 @@ export type Declined = { reason: string; suggestion: string };
 const GROUP = String.raw`(white|black|african[- ]american|hispanic|latin[oax]s?|asian|caucasian|arab|jewish|jews|muslims?|christians?|catholics?|mormons?|hindus?|sikhs?|buddhists?|gay|lesbian|lgbtq?\+?|queer|immigrants?|foreigners?|mexican|chinese|korean|indian|russian|somali)`;
 const PEOPLE = String.raw`(neighbou?rhoods?|areas?|communit(y|ies)|neighbou?rs|people|residents|families|part of town|population|crowd)`;
 
+const PLACE = String.raw`(neighbou?rhoods?|areas?|communit(y|ies)|streets?|blocks?|part of town|towns?|suburbs?|locations?|places?|zip( codes?)?)`;
+
 const RULES: { re: RegExp; reason: string; suggestion: string }[] = [
   {
     re: new RegExp(String.raw`\b(race|racial|ethnic(ity)?|demographics?|diverse|diversity)\b`, "i"),
@@ -21,7 +23,14 @@ const RULES: { re: RegExp; reason: string; suggestion: string }[] = [
     suggestion: "I can check objective things instead, like distance to a specific place, community center or place of worship.",
   },
   {
-    re: /\b(no (kids|children)|without (kids|children)|child[- ]?free|adults? only|family[- ]friendly|families with (kids|children)|lots of (kids|families)|young (families|professionals|couples|people)|(full of|mostly) (retirees|families|students)|no (students|college kids)|singles)\b/i,
+    re: new RegExp([
+      String.raw`\b(no (kids|children)|without (kids|children)|child[- ]?free|adults? only|families with (kids|children)|lots of (kids|families)|young (families|professionals|couples|people)|(full of|mostly) (retirees|families|students)|no (students|college kids)|singles)\b`,
+      // "Family-friendly" describing a place is about who lives there; describing the home
+      // ("family-friendly floor plan") it's about the house, and allowed.
+      String.raw`\b(family|kid|child)[- ]?friendly\s+${PLACE}`,
+      String.raw`\b${PLACE}\s+((that|which) (is|are)\s+|that's\s+)?(family|kid|child)[- ]?friendly\b`,
+      String.raw`^\s*(a\s+|very\s+)?(family|kid|child)[- ]?friendly\s*[.!]?$`,
+    ].join("|"), "i"),
     reason: "Fair housing: familial status is protected, so HomesCafe doesn't filter by who lives nearby",
     suggestion: "I can check nearby playgrounds, parks and schools instead.",
   },
