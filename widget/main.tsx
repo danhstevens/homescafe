@@ -6,6 +6,7 @@ import type { Criterion, CriterionInput } from "../src/engine/ledger.ts";
 import type { Status } from "../src/engine/evaluate.ts";
 import type { Relaxation } from "../src/engine/relax.ts";
 import { HomesMap, type Pin } from "./map.tsx";
+import { priceContextText, type PriceContext } from "../src/engine/pricing.ts";
 
 type Selection = { id: string; from: "map" | "card" } | null;
 type PickProps = { selected: Selection; onPick: (id: string) => void; onHover: (id: string | null) => void };
@@ -29,6 +30,26 @@ function range(vals: (number | undefined)[], fmt: (n: number) => string): string
   return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
 }
 const UNITS_SHOWN = 3;
+
+/** "$412/sqft · 12% below similar · was $515K": price against other listings in this search. */
+function PriceNote({ x, price, intent }: { x: PriceContext; price?: number; intent: "buy" | "rent" }) {
+  const parts: preact.ComponentChildren[] = [];
+  if (x.ppsf != null) parts.push(intent === "rent" ? `$${x.ppsf.toFixed(2)}/sqft` : `$${x.ppsf.toLocaleString()}/sqft`);
+  if (x.pctVsMedian != null) {
+    const p = x.pctVsMedian;
+    parts.push(x.suspect ? "size or price looks off"
+      : Math.abs(p) < 3 ? "about median for similar"
+      : <><b class={p < 0 ? "below" : "above"}>{Math.abs(p)}% {p < 0 ? "below" : "above"}</b> similar</>);
+  }
+  if (x.previous && price != null) parts.push(`${x.previous.price > price ? "was" : "listed before at"} ${fmtPrice(x.previous.price, intent)} (${new Date(x.previous.date).toLocaleString("en-US", { month: "short", timeZone: "UTC" })} '${x.previous.date.slice(2, 4)})`);
+  if (x.daysOnMarket != null && x.medianDays != null && x.daysOnMarket >= 60 && x.daysOnMarket >= 2 * x.medianDays) parts.push(`${x.daysOnMarket} days listed`);
+  if (!parts.length) return null;
+  return (
+    <div class="price-ctx" title={priceContextText(x, intent)}>
+      {parts.map((p, i) => <>{i > 0 && " · "}{p}</>)}
+    </div>
+  );
+}
 
 function UnitList({ units, intent, openLink }: { units: HomeCard[]; intent: "buy" | "rent"; openLink: (h: string) => void }) {
   const [all, setAll] = useState(false);
@@ -183,6 +204,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
             : <div class="price">{fmtPrice(home.price, intent)}</div>}
           <div class="addr">{units ? home.building ?? home.address : home.address}{home.city ? `, ${home.city}` : ""}</div>
           <div class="facts">{facts || home.propertyType}</div>
+          {!units && home.priceContext && <PriceNote x={home.priceContext} price={home.price} intent={intent} />}
         </header>
         {home.nearMiss && (
           <div class="miss-badge">Misses “{home.nearMiss.label}”{home.nearMiss.gap ? `: ${home.nearMiss.gap}` : ""}</div>
@@ -204,6 +226,13 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
                 <span class="r-ev">{r.evidence}</span>
               </li>
             ))}
+            {!units && home.priceContext && priceContextText(home.priceContext, intent) && (
+              <li class="r-context">
+                <span class="r-icon" aria-hidden="true">$</span>
+                <span class="r-label">Price context</span>
+                <span class="r-ev">{priceContextText(home.priceContext, intent)}. Compared with other listings in this search, not an appraisal.</span>
+              </li>
+            )}
           </ul>
         )}
         {units

@@ -12,6 +12,7 @@ import { CriterionInput, isActive, normalizeLedger, type Criterion } from "./eng
 import { evaluate, evaluateOne, money, rank, type Context, type Evaluated, type Receipt } from "./engine/evaluate.ts";
 import { enrich, needsEnrichment } from "./engine/enrich.ts";
 import { gapRatio, gapText, relaxations, type NearMiss, type Relaxation } from "./engine/relax.ts";
+import { plausibleSize, priceContexts, priceContextText, type PriceContext } from "./engine/pricing.ts";
 
 export const AreaInput = z.object({
   city: z.string().max(60).optional(),
@@ -122,6 +123,8 @@ export type HomeCard = {
   building?: string;
   /** Set when several units in one building qualify: all of them (this one first), shown as one card. */
   units?: HomeCard[];
+  /** Listed homes: $/sqft and days on market vs similar listings in this search, earlier listing price. */
+  priceContext?: PriceContext;
 };
 
 export type Extreme = { label: string; homes: { id: string; address: string; value: string }[] };
@@ -380,6 +383,15 @@ export function buildResult(
   const matches = rank(evaluated.filter((e) => e.misses.length === 0));
   const near = nearMissRows(evaluated, ledger);
   const byId = new Map(ledger.map((c) => [c.id, c]));
+  // Peers are every listing fetched; if the fetch was limited to a price range, they're homes in that range.
+  const band = [...narrowedBy].some((id) => { const c = byId.get(id); return c?.check.kind === "field" && c.check.field === "price"; });
+  const pc = priceContexts(evaluated.map((e) => e.listing), intent, band);
+  const priced = (card: HomeCard): HomeCard => {
+    const x = pc.get(card.id);
+    if (x) card.priceContext = x;
+    card.units?.forEach(priced);
+    return card;
+  };
   return {
     view: "results",
     query: query ?? { area: {}, intent, criteria: [] },
@@ -391,17 +403,17 @@ export function buildResult(
       unchecked: matches.filter((e) => e.unchecked.length > 0).length,
       ...(source.offMarket ? { offMarket: { inArea: source.offMarket.count, matches: off.length, confirmed: confirmed(off) } } : {}),
     },
-    results: byBuilding(matches).slice(0, MAX_RESULTS).map((g) => groupCard(g)),
+    results: byBuilding(matches).slice(0, MAX_RESULTS).map((g) => priced(groupCard(g))),
     nearMisses: byBuilding(near, (e) => e.misses[0]!).slice(0, MAX_NEAR).map((g) => {
       const e = g.lead;
       const c = byId.get(e.misses[0]!)!;
       const r = e.receipts.find((x) => x.criterionId === c.id);
-      return groupCard(g, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) });
+      return priced(groupCard(g, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) }));
     }),
     offMarket: byBuilding(off).slice(0, MAX_OFF).map((g) => groupCard(g)),
     relaxations: relaxations(evaluated, ledger, intent, narrowedBy),
     anchors: [],
-    extremes: extremesOf(matches, ledger, intent),
+    extremes: extremesOf(matches, ledger, intent, pc),
     source,
   };
 }
@@ -415,6 +427,7 @@ export function summarize(r: SearchResult): string {
     : h.estimate ? `NOT ON THE MARKET, est. ${price(h.estimate.value)} (automated estimate)`
     : `NOT ON THE MARKET${h.lastSale ? `, last sold ${price(h.lastSale.price)} in ${h.lastSale.date.slice(0, 4)}` : ""}`;
   const unitsLine = (h: HomeCard) => !h.units ? "" : `; ONE BUILDING, ${h.units.length} units in this group (treat as one place, not ${h.units.length} picks): ${h.units.map((u) => `${u.unit ?? u.address} ${priceOf(u)}, ${u.bedrooms ?? "?"}bd/${u.bathrooms ?? "?"}ba${u.squareFootage ? `, ${u.squareFootage.toLocaleString()} sqft` : ""} (id ${u.id})`).join("; ")}`;
+  const priceLine = (h: HomeCard) => { const t = !h.units && h.priceContext && priceContextText(h.priceContext, r.intent); return t ? `; price context: ${t}` : ""; };
   const facts = (h: HomeCard) => [priceOf(h), h.bedrooms != null ? `${h.bedrooms}bd` : null, h.bathrooms != null ? `${h.bathrooms}ba` : null, h.squareFootage ? `${h.squareFootage.toLocaleString()} sqft` : null, h.yearBuilt ? `built ${h.yearBuilt}` : null].filter(Boolean).join(", ");
 
   const off = r.source.offMarket;
@@ -442,14 +455,14 @@ export function summarize(r: SearchResult): string {
       const ev = h.receipts.filter((x) => { const c = byId.get(x.criterionId); return c && !c.declined && c.check.kind !== "other" && c.check.kind !== "field"; })
         .map((x) => `${byId.get(x.criterionId)!.label}: ${x.status} (${x.evidence})`);
       const missedPrefs = h.receipts.filter((x) => x.status === "missed").map((x) => byId.get(x.criterionId)?.label);
-      lines.push(`${i + 1}. ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; fit ${h.fit}${missedPrefs.length ? `; misses nice-to-haves: ${missedPrefs.join(", ")}` : ""}${ev.length ? `; ${ev.join("; ")}` : ""}${unitsLine(h)}`);
+      lines.push(`${i + 1}. ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; fit ${h.fit}${missedPrefs.length ? `; misses nice-to-haves: ${missedPrefs.join(", ")}` : ""}${ev.length ? `; ${ev.join("; ")}` : ""}${priceLine(h)}${unitsLine(h)}`);
     });
   } else {
     lines.push("No homes pass every hard filter.");
   }
   if (r.nearMisses.length) {
     lines.push("Near misses (each misses exactly one hard filter):");
-    for (const h of r.nearMisses) lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; misses "${h.nearMiss!.label}": ${h.nearMiss!.gap ?? h.nearMiss!.evidence}${unitsLine(h)}`);
+    for (const h of r.nearMisses) lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; misses "${h.nearMiss!.label}": ${h.nearMiss!.gap ?? h.nearMiss!.evidence}${priceLine(h)}${unitsLine(h)}`);
   }
   if (r.offMarket.length) {
     lines.push("Not on the market (public records; can't be bought or rented today, but fit and could be watched or approached; an estimate is never an asking price):");
@@ -465,7 +478,7 @@ export function summarize(r: SearchResult): string {
   }
   if (off?.truncated) lines.push(`Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
   if (r.source.truncated) lines.push(`Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
-  lines.push("REPLY STYLE: the user already sees the HomesCafe widget with every home on a map, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts), the most useful trade-off with its count, and anything declined or not yet verified. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.");
+  lines.push("REPLY STYLE: the user already sees the HomesCafe widget with every home on a map, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts and price context), the most useful trade-off with its count, and anything declined or not yet verified. Price context compares asking $/sqft with other listings in this search; it is not an appraisal, so don't call a home underpriced or a deal, say 'below the median $/sqft for similar listings here'. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.");
   return lines.join("\n");
 }
 
@@ -482,7 +495,7 @@ export function errorResult(err: unknown, args: Partial<SearchArgs>): SearchResu
 }
 
 /** Top 3 matches by price, size and each commute/distance criterion. */
-function extremesOf(matches: Evaluated[], ledger: Criterion[], intent: Intent): Extreme[] {
+function extremesOf(matches: Evaluated[], ledger: Criterion[], intent: Intent, pc: Map<string, PriceContext> = new Map()): Extreme[] {
   const out: Extreme[] = [];
   const addr = (l: Listing) => (l.addressLine1 ? [l.addressLine1, l.addressLine2].filter(Boolean).join(", ") : l.formattedAddress);
   const pick = (label: string, val: (e: Evaluated) => number | undefined, fmt: (e: Evaluated, v: number) => string, dir: 1 | -1) => {
@@ -496,8 +509,8 @@ function extremesOf(matches: Evaluated[], ledger: Criterion[], intent: Intent): 
     pick(`Shortest/closest for "${c.label}"`, (e) => { const r = receipt(e); return r?.status === "met" ? r.value : undefined; }, (e) => receipt(e)!.evidence, 1);
   }
   pick("Lowest price", (e) => e.listing.price, (_e, v) => (intent === "rent" ? `$${v.toLocaleString()}/mo` : money(v)), 1);
-  // Unit listings sometimes carry the whole building's size; skip sizes no unit plausibly has.
-  const plausible = (l: Listing) => l.squareFootage && l.squareFootage <= (l.propertyType === "Single Family" ? 15_000 : 5_000) && l.squareFootage <= 1_500 * Math.max(2, (l.bedrooms ?? 0) + 1);
-  pick("Largest", (e) => (plausible(e.listing) ? e.listing.squareFootage : undefined), (_e, v) => `${v.toLocaleString()} sqft`, -1);
+  pick("Largest", (e) => (plausibleSize(e.listing) ? e.listing.squareFootage : undefined), (_e, v) => `${v.toLocaleString()} sqft`, -1);
+  pick("Lowest $/sqft vs similar listings (a comparison, not an appraisal)", (e) => { const x = pc.get(e.listing.id); return x?.suspect ? undefined : x?.pctVsMedian; },
+    (e) => priceContextText({ ...pc.get(e.listing.id)!, daysOnMarket: undefined, previous: undefined }, intent)!, 1);
   return out;
 }
