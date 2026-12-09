@@ -55,6 +55,7 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .relax-btn { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
 .relax-btn:hover:not(:disabled) { border-color: var(--accent); }
 .relax-n { color: var(--met); font-weight: 700; margin-left: 4px; }
+.narrow-n { color: var(--muted); font-weight: 600; margin-left: 4px; }
 
 /* cards */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
@@ -84,6 +85,9 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .r-ev { grid-column: 2; color: var(--muted); }
 .links { display: flex; gap: 12px; font-size: 13px; margin-top: auto; padding-top: 4px; }
 .links a { color: var(--accent); text-decoration: none; }
+.sort { align-self: flex-end; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.sort select { font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; max-width: 260px; cursor: pointer; }
+.sort select:disabled { opacity: .55; cursor: default; }
 .more { align-self: center; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 14px; cursor: pointer; }
 .near-wrap h3 { font-size: 14px; margin: 6px 0 8px; color: var(--muted); font-weight: 600; }
 

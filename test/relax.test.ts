@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { evaluate, type ComputedReceipts } from "../src/engine/evaluate.ts";
+import { evaluate, type ComputedReceipts, type Receipt } from "../src/engine/evaluate.ts";
 import { normalizeLedger } from "../src/engine/ledger.ts";
-import { relabel, relaxations } from "../src/engine/relax.ts";
+import { narrowings, relabel, relaxations } from "../src/engine/relax.ts";
 import { buildResult } from "../src/search.ts";
+import type { Listing } from "../src/data/rentcast.ts";
 import { LISTINGS } from "./fixtures.ts";
 
 const ledger = normalizeLedger([
@@ -50,4 +51,45 @@ test("a home with no data for a computed filter is unknown, not excluded", () =>
   const a = rows.find((r) => r.listing.id === "a")!;
   expect(a.misses).toEqual([]);
   expect(a.receipts[2]).toMatchObject({ status: "unknown", evidence: "Still loading routing" });
+});
+
+// --- narrowing: the mirror of a relaxation, for when plenty of homes fit ---
+
+const wide = normalizeLedger([
+  { label: "Under 30 min to downtown", tier: "computed", mode: "filter", check: { kind: "commute", to: "Union Station, Denver, CO", maxMinutes: 30, mode: "drive", rushHour: false } },
+  { label: "Near a park", tier: "computed", mode: "preference", weight: 2, check: { kind: "near", place: "park", withinMiles: 1 } },
+  { label: "Near a trailhead", tier: "computed", mode: "preference", weight: 4, check: { kind: "near", place: "trailhead", withinMiles: 1 } },
+  { label: "Garage", tier: "listed", mode: "preference", weight: 5, check: { kind: "record", feature: "garage" } },
+  { label: "Good light", tier: "judged", mode: "preference", check: { kind: "other" } },
+]);
+const [DRIVE, PARK, TRAIL] = wide.map((c) => c.id) as [string, string, string];
+const ten: Listing[] = Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, formattedAddress: `${i} Test St`, latitude: 39.7, longitude: -105, bedrooms: 3, price: 500_000 }));
+/** Receipts for one criterion: `met(i)` decides each home; homes where it returns undefined get no receipt (unknown). */
+const check = (id: string, met: (i: number) => boolean | undefined): [string, Map<string, Receipt>] =>
+  [id, new Map(ten.flatMap((h, i): [string, Receipt][] => { const m = met(i); return m == null ? [] : [[h.id, { criterionId: id, status: m ? "met" : "missed", evidence: "" }]]; }))];
+
+test("narrowing counts are homes that meet every must-have and that nice-to-have too", () => {
+  // All ten make the commute. Six are near a park, three near a trailhead.
+  const rows = evaluate(ten, wide, "buy", { computed: new Map([check(DRIVE, () => true), check(PARK, (i) => i < 6), check(TRAIL, (i) => i < 3)]) });
+  // The trailhead carries more weight, so it's offered first. Garage isn't offered: no home's record has been looked up.
+  expect(narrowings(rows, wide)).toEqual([
+    { criterionId: TRAIL, label: 'Make "Near a trailhead" a must-have', keeps: 3, of: 10 },
+    { criterionId: PARK, label: 'Make "Near a park" a must-have', keeps: 6, of: 10 },
+  ]);
+});
+
+test("a nice-to-have that keeps every home, keeps none, or can't be judged is not offered", () => {
+  const rows = evaluate(ten, wide, "buy", { computed: new Map([check(DRIVE, () => true), check(PARK, () => true), check(TRAIL, () => false)]) });
+  expect(narrowings(rows, wide)).toEqual([]);
+});
+
+test("the count is of confirmed homes, so it's the headline number after one tap", () => {
+  // h8 and h9 have no commute receipt: they pass what's known but aren't confirmed, and don't count either way.
+  const computed = new Map([check(DRIVE, (i) => (i < 8 ? true : undefined)), check(PARK, (i) => i % 2 === 0), check(TRAIL, () => true)]);
+  const rows = evaluate(ten, wide, "buy", { computed });
+  expect(narrowings(rows, wide)).toEqual([{ criterionId: PARK, label: 'Make "Near a park" a must-have', keeps: 4, of: 8 }]);
+
+  const after = wide.map((c) => (c.id === PARK ? { ...c, mode: "filter" as const } : c));
+  const confirmed = evaluate(ten, after, "buy", { computed }).filter((e) => e.misses.length === 0 && e.unverified.length === 0);
+  expect(confirmed.length).toBe(4);
 });

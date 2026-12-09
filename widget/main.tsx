@@ -3,12 +3,13 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { connectBridge, type Bridge } from "./bridge.ts";
 import type { HomeCard, SearchResult } from "../src/search.ts";
 import type { Criterion, CriterionInput } from "../src/engine/ledger.ts";
-import type { Relaxation } from "../src/engine/relax.ts";
+import type { Narrowing, Relaxation } from "../src/engine/relax.ts";
 import { HomesMap, type Pin } from "./map.tsx";
 import { fmtPrice, ICON, Photo } from "./common.tsx";
 import { CompareView } from "./compare.tsx";
 import type { Comparison } from "../src/compare.ts";
 import { priceContextText, type PriceContext } from "../src/engine/pricing.ts";
+import type { Order, Sort } from "../src/engine/order.ts";
 
 type Selection = { id: string; from: "map" | "card" } | null;
 type PickProps = { selected: Selection; onPick: (id: string) => void; onHover: (id: string | null) => void };
@@ -143,6 +144,45 @@ function Relaxations({ items, busy, onApply }: { items: Relaxation[]; busy: bool
   );
 }
 
+/** The mirror of Relaxations, shown instead when plenty of homes fit: nice-to-haves that would shorten the list. */
+function Narrowings({ items, busy, onApply }: { items: Narrowing[]; busy: boolean; onApply: (n: Narrowing) => void }) {
+  if (!items.length) return null;
+  return (
+    <div class="relax">
+      <span class="relax-title">What would narrow this down</span>
+      {items.map((n) => (
+        <button key={n.criterionId} class="relax-btn" disabled={busy} onClick={() => onApply(n)}
+          title={`${n.keeps.toLocaleString()} of the ${n.of.toLocaleString()} homes that meet every must-have also meet this one`}>
+          {n.label} <span class="narrow-n">{n.keeps.toLocaleString()} fit</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const SORT_TEXT: [Exclude<Sort, "closest">, string][] = [
+  ["fit", "Best fit"], ["price_low", "Price: low to high"], ["price_high", "Price: high to low"], ["newest", "Newest listed"], ["largest", "Largest"],
+];
+const CLOSEST = "closest:";
+
+/** Order of the list. "Closest" offers each commute, distance and place criterion, since each is a different answer. */
+function SortControl({ sort, ledger, busy, onChange }: { sort: Order; ledger: Criterion[]; busy: boolean; onChange: (sort: Sort, criterionId?: string) => void }) {
+  const measured = ledger.filter((c) => counts(c) && (c.check.kind === "commute" || c.check.kind === "distance" || c.check.kind === "near"));
+  return (
+    <label class="sort">
+      Sort
+      <select disabled={busy} value={sort.sort === "closest" ? `${CLOSEST}${sort.criterionId}` : sort.sort}
+        onChange={(e) => {
+          const v = e.currentTarget.value;
+          if (v.startsWith(CLOSEST)) onChange("closest", v.slice(CLOSEST.length)); else onChange(v as Sort);
+        }}>
+        {SORT_TEXT.map(([k, text]) => <option key={k} value={k}>{text}</option>)}
+        {measured.map((c) => <option key={c.id} value={`${CLOSEST}${c.id}`}>Closest: {c.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 // ---------------------------------------------------------------- cards
 
 
@@ -268,12 +308,16 @@ function Widget() {
   }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
-  async function rerun(ledger: Criterion[], what: string, market = data?.query.market ?? "listed") {
+  async function rerun(ledger: Criterion[], what: string, change: { market?: "listed" | "all"; order?: Order } = {}) {
     if (!data) return;
     setBusy(true);
     setRefineError(null);
     try {
-      const args = { area: data.query.area, intent: data.intent, criteria: ledger.map(toInput), market };
+      const by = change.order ?? data.sort ?? { sort: "fit" };
+      const args = {
+        area: data.query.area, intent: data.intent, criteria: ledger.map(toInput),
+        market: change.market ?? data.query.market ?? "listed", sort: by.sort, sortCriterion: by.criterionId,
+      };
       const { data: next, text } = await bridge.callTool<SearchResult>("search_homes", args);
       if (!next || next.error) throw new Error(next?.error ?? "No result");
       setHistory((h) => [...h, data]);
@@ -294,6 +338,11 @@ function Widget() {
       : "mode" in r.change ? { ...c, mode: r.change.mode }
       : { ...c, check: r.change.check, label: r.change.label }));
     void rerun(next, r.label);
+  }
+
+  function applyNarrowing(n: Narrowing) {
+    if (!data) return;
+    void rerun(data.ledger.map((c) => (c.id === n.criterionId ? { ...c, mode: "filter" as const } : c)), n.label);
   }
 
   async function compare() {
@@ -344,7 +393,7 @@ function Widget() {
           {data.totals.unchecked > 0 && recordMust.length > 0 && <div class="coverage">{recordMust.join(" and ")} {recordMust.length > 1 ? "come" : "comes"} from public records, which we look up for the homes shown here.</div>}
           <label class="market-toggle">
             <input type="checkbox" checked={all} disabled={busy}
-              onChange={() => void rerun(data.ledger, all ? "showing listed homes only" : "including homes not on the market", all ? "listed" : "all")} />
+              onChange={() => void rerun(data.ledger, all ? "showing listed homes only" : "including homes not on the market", { market: all ? "listed" : "all" })} />
             Include homes that aren't on the market
           </label>
           {data.source.truncated && <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>}
@@ -358,6 +407,7 @@ function Widget() {
       {busy && <div class="status">{busyText}</div>}
       {refineError && <div class="status error">{refineError}</div>}
       <Relaxations items={data.relaxations} busy={busy} onApply={applyRelaxation} />
+      <Narrowings items={data.narrowings ?? []} busy={busy} onApply={applyNarrowing} />
       <div class={expanded ? "split" : "stack"}>
       {pins.length > 0 && (
         <aside class="map-col">
@@ -367,6 +417,10 @@ function Widget() {
         </aside>
       )}
       <div class="list-col">
+      {data.results.length > 1 && (
+        <SortControl sort={data.sort ?? { sort: "fit" }} ledger={data.ledger} busy={busy}
+          onChange={(sort, criterionId) => void rerun(data.ledger, `sorted by ${sort === "closest" ? `closest for "${data.ledger.find((c) => c.id === criterionId)?.label}"` : SORT_TEXT.find(([k]) => k === sort)?.[1]}`, { order: { sort, criterionId } })} />
+      )}
       {data.results.length === 0
         ? <div class="empty">Nothing passes every must-have.{data.relaxations.length ? " Try one of the options above." : " Try turning one into a nice-to-have."}</div>
         : <Cards key={`m-${history.length}`} homes={data.results} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />}

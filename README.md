@@ -52,12 +52,15 @@ You can flip any criterion between the two, or remove it in the widget. The sear
 
 Ranking: homes that meet every must-have (verified, not just "not disproven") come first, then by fit score, then by fewer unknowns. At equal fit, homes you can act on today (listed) come before ones that aren't for sale.
 
+You can also sort the list by price, newest, largest, or closest for any commute, distance or place criterion, from the widget or by asking ("cheapest first"). Sorting happens on the server across every match, not just the homes on screen, and verified homes still come first.
+
 ## Near misses and "what would open this up"
 
 Real buyers trade off, so HomesCafe shows two things a filter UI can't:
 
 - **Near misses:** homes that miss exactly one must-have, labeled with what they miss and by how much ("$18K over budget", "4 min over", "1 bed short"). The list is interleaved across the missed filters, so you see each kind of trade-off rather than six homes over budget.
-- **Relaxations with real counts:** for each must-have, how many more homes would fit if you loosened just that one by a natural step, or made it a nice-to-have: "Raise budget to $825K: +12 homes", "Make 'garage' a nice-to-have: +7". Counts come from homes actually checked, not estimates; when the original fetch was itself narrowed by that filter, the count is shown as "at least". One tap applies it.
+- **Relaxations with counts:** for each must-have, how many more homes would fit if you loosened just that one by a natural step, or made it a nice-to-have: "Raise budget to $825K: +12 homes", "Make 'garage' a nice-to-have: +7". Counts come from homes actually checked, not estimates; when the original fetch was itself narrowed by that filter, the count is shown as "at least". One tap applies it. These appear only when the list is short (fewer than a dozen homes fit); with hundreds of matches, nobody needs a longer list.
+- **Narrowing with counts:** when plenty of homes fit, the same idea runs the other way. For each nice-to-have, how many homes would remain if it became a must-have: "Make 'near a trailhead' a must-have: 34 fit". The count is of homes verified on every must-have, so it's the headline number after one tap. A nice-to-have that hasn't been checked for every home yet (a garage, from public records) isn't offered, because the count would be a guess.
 
 ## Beyond the basic search
 
@@ -117,19 +120,19 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 ```
 
 - **Server:** Bun + TypeScript, `@modelcontextprotocol/sdk`, zod-validated inputs. Three tools: `search_homes` (renders the widget), `get_home_details`, and `compare_homes` (renders the side-by-side view). The widget calls `search_homes` itself when you edit criteria.
-- **Widget:** Preact, bundled and inlined into one HTML resource. Talks to the host through the MCP Apps bridge, falling back to `window.openai`. Criteria ledger with must-have/nice-to-have toggles, map with price pins and the places criteria are measured from, cards with photos and receipts, near misses, relaxations and compare.
+- **Widget:** Preact, bundled and inlined into one HTML resource. Talks to the host through the MCP Apps bridge, falling back to `window.openai`. Criteria ledger with must-have/nice-to-have toggles, map with price pins and the places criteria are measured from, cards with photos and receipts, sorting, near misses, relaxations, narrowings and compare.
 
 | Path | What's there |
 | --- | --- |
 | `src/mcp.ts` | Tool definitions and the model instructions |
 | `src/search.ts` | Search pipeline: fetch, check, enrich, look up records, rank, near misses, relaxations |
-| `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, relaxations, price context, fair-housing screen |
+| `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, ordering, relaxations, price context, fair-housing screen |
 | `src/data/` | One module per data source, each cached and failing to "unknown" |
 | `src/compare.ts`, `src/details.ts` | Compare and home-details tools |
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (49 tests; no network, no real cache) |
+| `test/` | `bun test` suite (62 tests; no network, no real cache) |
 
 ### Running it locally
 

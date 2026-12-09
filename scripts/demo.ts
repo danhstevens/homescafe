@@ -7,6 +7,7 @@ export const DEMO: SearchArgs = {
   area: { city: "Denver", state: "CO" },
   intent: "buy",
   market: "listed",
+  sort: "fit",
   criteria: [
     { label: "3+ beds", tier: "listed", mode: "filter", check: { kind: "field", field: "bedrooms", op: ">=", value: 3 } },
     { label: "Under $750K", tier: "listed", mode: "filter", check: { kind: "field", field: "price", op: "<=", value: 750000 } },

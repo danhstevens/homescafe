@@ -17,6 +17,20 @@ export type Relaxation = {
   change: { check: CheckSpec; label: string } | { mode: "preference" };
 };
 
+/**
+ * "What would narrow this down": the mirror of a relaxation, for when plenty of
+ * homes fit. For each nice-to-have, how many of the homes that meet every
+ * must-have would still fit if it became a must-have too. Counts are real: after
+ * one tap, the headline number is `keeps`.
+ */
+export type Narrowing = {
+  criterionId: string;
+  label: string;
+  /** Homes confirmed on every must-have that also meet this one, out of `of`. */
+  keeps: number;
+  of: number;
+};
+
 export type NearMiss = { criterionId: string; label: string; evidence: string; gap?: string };
 
 type Step = { check: CheckSpec; label: string; passes: (v: number) => boolean };
@@ -158,4 +172,20 @@ export function gapRatio(c: Criterion, r: Receipt | undefined): number {
     : k.kind === "busyRoad" ? k.minFeet : undefined;
   if (v == null || t == null || t === 0) return 1;
   return Math.abs(v - t) / Math.abs(t);
+}
+
+export function narrowings(matches: Evaluated[], ledger: Criterion[]): Narrowing[] {
+  const confirmed = matches.filter((e) => e.misses.length === 0 && e.unverified.length === 0);
+  const out: (Narrowing & { weight: number })[] = [];
+  for (const c of ledger.filter((x) => isActive(x) && x.mode === "preference")) {
+    const got = confirmed.map((e) => receiptOf(e, c.id));
+    // Not looked up for every home yet (records are fetched for the homes shown): the count would be a guess.
+    if (got.some((r) => !r || r.unchecked)) continue;
+    const keeps = got.filter((r) => r!.status === "met").length;
+    // Keeping every home narrows nothing; keeping none is a dead end, not a shortlist.
+    if (keeps === 0 || keeps === confirmed.length) continue;
+    out.push({ criterionId: c.id, label: `Make "${c.label}" a must-have`, keeps, of: confirmed.length, weight: c.weight });
+  }
+  // What the user stressed most comes first; then whichever cuts the list furthest.
+  return out.sort((a, b) => b.weight - a.weight || a.keeps - b.keeps).slice(0, 4).map(({ weight: _w, ...n }) => n);
 }
