@@ -7,7 +7,7 @@ import { nearestBusyRoad } from "../data/roads.ts";
 import { nearestPlaces, PLACE_CATEGORIES } from "../data/places.ts";
 import { describeDistricts, districtsAt, matchDistricts, type District } from "../data/districts.ts";
 import { fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
-import { isActive, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
+import { commuteMethod, isActive, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
 import type { ComputedReceipts, Receipt } from "./evaluate.ts";
 
 /**
@@ -94,7 +94,7 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
       const dest = await geocode(check.to, focus);
       if (!dest) { out.pending.set(c.id, `Couldn't find "${check.to}" on the map`); return; }
       out.anchors.set(c.id, dest);
-      out.methods.set(c.id, `${c.method} to ${dest.label}`);
+      out.methods.set(c.id, commuteMethod(check, dest.label));
       await commute(check, dest, listings, put);
       break;
     }

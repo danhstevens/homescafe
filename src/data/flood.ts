@@ -6,6 +6,8 @@ import { fetchJson, semaphore, singleFlight } from "./http.ts";
  * FEMA National Flood Hazard Layer. We pull flood-zone polygons per 0.1° tile
  * (cached 30 days) and test points locally, instead of one slow query per home.
  * A point outside every mapped panel is "unmapped", which is unknown, not safe.
+ * FEMA's server drops a share of new connections on a bad day, and one lost tile would
+ * leave every home in the search unchecked, so each request gets two more tries.
  */
 const NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer";
 const TILE = 0.1;
@@ -28,7 +30,7 @@ async function queryAll(layer: number, b: BBox, where: string, fields: string, p
       where, outFields: fields, returnGeometry: "true", outSR: "4326", geometryPrecision: String(precision),
       orderByFields: "OBJECTID", resultOffset: String(offset), resultRecordCount: "1000", f: "json",
     });
-    const res = await gate(() => fetchJson<EsriResponse>("FEMA NFHL", `${NFHL}/${layer}/query?${p}`, { timeoutMs: 45_000 }));
+    const res = await gate(() => fetchJson<EsriResponse>("FEMA NFHL", `${NFHL}/${layer}/query?${p}`, { timeoutMs: 45_000, retries: 2 }));
     if (res.error) throw new Error(`FEMA NFHL: ${res.error.message}`);
     out.push(...(res.features ?? []));
     if (!res.exceededTransferLimit && (res.features?.length ?? 0) < 1000) break;

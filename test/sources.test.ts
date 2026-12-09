@@ -77,6 +77,33 @@ test("FEMA: an error from the service is an error, and isn't remembered as an an
   expect(await floodStatus([{ lat: 31.05, lng: -92.05 }])).toEqual([{ kind: "unmapped" }]);
 });
 
+/** A stand-in for FEMA that drops the first `drops` connections, the way Bun reports a reset. */
+function flakyFema(drops: number) {
+  let asked = 0;
+  net = stubNet((url) => {
+    if (url.host !== "hazards.fema.gov") return undefined;
+    if (asked++ < drops) throw Object.assign(new Error("The socket connection was closed unexpectedly"), { code: "ECONNRESET" });
+    return Response.json({ features: [] });
+  });
+  return () => asked;
+}
+
+test("FEMA: a dropped connection is asked again a moment later, so one bad request doesn't cost the search its flood check", async () => {
+  const waits = noWaiting();
+  const asked = flakyFema(2);
+  expect(await floodStatus([{ lat: 32.05, lng: -93.05 }])).toEqual([{ kind: "unmapped" }]);
+  expect(asked()).toBe(4); // zones and panels, each dropped once and asked again
+  expect(waits).toEqual([300, 300]);
+});
+
+test("FEMA: a connection that keeps dropping is an error after three tries each, not an endless wait", async () => {
+  const waits = noWaiting();
+  const asked = flakyFema(Infinity);
+  await expect(floodStatus([{ lat: 33.05, lng: -94.05 }])).rejects.toThrow("socket connection was closed");
+  expect(asked()).toBe(6);
+  expect(waits.sort()).toEqual([300, 300, 600, 600]);
+});
+
 // --- Census roads ---------------------------------------------------------------------
 
 test("Census roads: the nearest highway or major road within the distance asked, by name and kind", async () => {

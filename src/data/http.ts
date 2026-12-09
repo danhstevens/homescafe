@@ -6,7 +6,24 @@ export class UpstreamError extends Error {
   }
 }
 
-export async function fetchJson<T>(source: string, url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
+/** A dropped connection or a gateway error: worth asking again. A timeout, a 4xx or a bad answer is not. */
+const DROPPED = new Set(["ECONNRESET", "ECONNREFUSED", "ConnectionClosed", "ConnectionRefused", "FailedToOpenSocket"]);
+const transient = (err: unknown) => (err instanceof UpstreamError ? [502, 503, 504].includes(err.status ?? 0) : DROPPED.has((err as { code?: string } | null)?.code ?? ""));
+
+/** `retries`: extra attempts, a moment apart, when the connection drops or the source answers 502-504. Off unless asked for. */
+export async function fetchJson<T>(source: string, url: string, init: RequestInit & { timeoutMs?: number; retries?: number } = {}): Promise<T> {
+  const { retries = 0, ...once } = init;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchJsonOnce<T>(source, url, once);
+    } catch (err) {
+      if (attempt >= retries || !transient(err)) throw err;
+      await Bun.sleep(300 * (attempt + 1));
+    }
+  }
+}
+
+async function fetchJsonOnce<T>(source: string, url: string, init: RequestInit & { timeoutMs?: number }): Promise<T> {
   const { timeoutMs = 20_000, ...rest } = init;
   const res = await fetch(url, {
     ...rest,

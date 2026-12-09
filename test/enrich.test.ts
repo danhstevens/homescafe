@@ -62,7 +62,7 @@ test("slow routing answers for the closest homes first and says the rest are sti
   expect(receipt("n119")).toMatchObject({ status: "met", value: 12, evidence: "12 min drive, free-flow (OSRM)" });
   expect(receipt("n0")).toBeUndefined();
   expect(en.pending.get("it")).toBe("Still checking routing: 101 of 121 homes done; ask again in a minute for the rest");
-  expect(en.methods.get("it")).toBe("Drive time from OpenStreetMap routing (OSRM), free-flow (no traffic) to Union Station, Denver");
+  expect(en.methods.get("it")).toBe("Drive time to Union Station, Denver from OpenStreetMap routing (OSRM), free-flow (no traffic)");
   expect(en.anchors.get("it")).toEqual(UNION);
 
   // Results that land after the answer went out don't change it.
@@ -77,7 +77,7 @@ test("a rush-hour commute is the free-flow time scaled up, and says it's an esti
   const { en, receipt } = await check([north("close", 2.011), north("farther", 3.017)] /* off the grid of homes routed above: routes are cached */, { kind: "commute", to: "Union Station, Denver, CO", maxMinutes: 30, mode: "drive", rushHour: true });
   expect(receipt("close")).toEqual({ criterionId: "it", status: "met", value: 27, evidence: "~27 min at rush hour (20 min free-flow × 1.35, estimate)" });
   expect(receipt("farther")).toMatchObject({ status: "missed", evidence: "~32 min at rush hour (24 min free-flow × 1.35, estimate)" });
-  expect(en.methods.get("it")).toContain("free-flow × 1.35 as a rush-hour estimate, not live traffic");
+  expect(en.methods.get("it")).toBe("Drive time to Union Station, Denver from OpenStreetMap routing (OSRM); free-flow × 1.35 as a rush-hour estimate, not live traffic");
 });
 
 test("a home the router finds no route for is unknown; a router that's down leaves the check unrun with the reason", async () => {

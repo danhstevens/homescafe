@@ -1,4 +1,6 @@
-/** Plain pages the plugin manifest links to. */
+import { config } from "./config.ts";
+
+/** Plain pages: the ones the plugin manifest links to, and what a browser sees at the server's address. */
 const shell = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · HomesCafe</title>
 <link rel="icon" href="/icon.svg"><style>body{font:16px/1.55 system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;color:#1d2a25}h1{font-size:26px}h2{font-size:18px;margin-top:28px}a{color:#1F5F4A}</style>
@@ -23,6 +25,17 @@ const TERMS = shell("Terms", `<h1>Terms of use</h1>
 <p>HomesCafe is not a real-estate broker and doesn't give financial, legal or insurance advice.</p>
 <p>Don't use it to discriminate. It doesn't search by race, color, religion, national origin, sex, disability, familial status or source of income, and attempts to do so are declined.</p>`);
 
+// The MCP endpoint only speaks to MCP clients, so a person who opens the server in a browser lands here.
+const HOME = shell("A ChatGPT app for finding homes", `<h1>HomesCafe</h1>
+<p>A ChatGPT app that finds US homes by any criteria: price and bedrooms, but also a commute at rush hour, flood zones, a trailhead nearby, a garage, a school district. Every home comes back with a receipt per criterion: met, missed or unknown, with the evidence.</p>
+<h2>Use it in ChatGPT</h2>
+<p>This address is a server for ChatGPT, not a website to search from. At <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a>, add a custom MCP server with this URL and no authentication:</p>
+<p><code style="background:#eef3f0;padding:6px 10px;border-radius:6px;display:inline-block">${config.publicUrl}/mcp</code></p>
+<p>Then start a chat, type <b>@</b>, pick HomesCafe and describe the home you want. For example: <i>Denver, 3+ beds under $750K, under 30 min to Union Station at rush hour, not in a flood zone, near a trailhead, garage, quiet street.</i></p>
+<p>The <a href="https://github.com/danhstevens/homescafe#readme">README</a> has the step-by-step setup, how each kind of criterion is checked, and the data sources.</p>
+<p><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>`);
+
 const html = (s: string) => new Response(s, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
+export const homePage = () => html(HOME);
 export const privacyPage = () => html(PRIVACY);
 export const termsPage = () => html(TERMS);

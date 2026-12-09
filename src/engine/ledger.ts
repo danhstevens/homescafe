@@ -125,16 +125,19 @@ export const isActive = (c: Criterion) => !c.declined && c.check.kind !== "other
 
 export const RUSH_HOUR_FACTOR = 1.35;
 
+/** How a commute is measured, in words; `to` is the destination as the geocoder found it. */
+export function commuteMethod(c: CheckOf<"commute">, to?: string): string {
+  return `${c.mode === "drive" ? "Drive" : c.mode === "bike" ? "Bike" : "Walk"} time${to ? ` to ${to}` : ""} from OpenStreetMap routing (OSRM)` +
+    (c.mode === "drive" && c.rushHour ? `; free-flow × ${RUSH_HOUR_FACTOR} as a rush-hour estimate, not live traffic` : c.mode === "drive" ? ", free-flow (no traffic)" : "");
+}
+
 function methodFor(c: CheckSpec): { method?: string; note?: string } {
   switch (c.kind) {
     case "field": return { method: "From the listing" };
     case "record": return { method: "Public property records (RentCast), looked up for the homes shown" };
     case "commute":
       if (c.mode === "transit") return { note: "Transit times aren't available, so this can't be checked; a rail station nearby is the closest stand-in" };
-      return {
-        method: `${c.mode === "drive" ? "Drive" : c.mode === "bike" ? "Bike" : "Walk"} time from OpenStreetMap routing (OSRM)` +
-          (c.mode === "drive" && c.rushHour ? `; free-flow × ${RUSH_HOUR_FACTOR} as a rush-hour estimate, not live traffic` : c.mode === "drive" ? ", free-flow (no traffic)" : ""),
-      };
+      return { method: commuteMethod(c) };
     case "near": return { method: `Nearest mapped ${PLACE_CATEGORIES[c.place].label}, straight-line (OpenStreetMap)` };
     case "distance": return { method: `Straight-line distance to ${c.to} (geocoded with OpenStreetMap)` };
     case "flood": return { method: "FEMA National Flood Hazard Layer" };

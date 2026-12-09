@@ -6,7 +6,7 @@ import { widgetHtml } from "./widget.ts";
 import { rentcastUsage } from "./data/quota.ts";
 import { handleImage } from "./data/imagery.ts";
 import { handleTile } from "./data/tiles.ts";
-import { privacyPage, termsPage } from "./pages.ts";
+import { homePage, privacyPage, termsPage } from "./pages.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -39,6 +39,7 @@ const httpServer = Bun.serve({
   idleTimeout: 120,
   routes: {
     "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), streetView: Boolean(config.googleKey), places: existsSync(config.placesPath), cacheOnly: config.cacheOnly, rentcastBudget: rentcastUsage() }),
+    "/": homePage,
     "/privacy": privacyPage,
     "/terms": termsPage,
     "/icon.svg": () => new Response(Bun.file("plugin/assets/icon.svg"), { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }),
