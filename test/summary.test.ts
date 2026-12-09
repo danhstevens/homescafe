@@ -69,3 +69,18 @@ test("the reply tells the model the widget already shows the results", () => {
   expect(text).toContain("already sees the HomesCafe widget");
   expect(text).toContain("Don't rebuild the results");
 });
+
+test("units in one building share one card instead of filling the list", () => {
+  const units = [4, 5, 6, 7, 8].map((i) => home(i, { addressLine1: "1801 Lavaca St", addressLine2: `Apt ${i}K`, zipCode: "78701", formattedAddress: `1801 Lavaca St, Apt ${i}K, Austin, TX 78701` }));
+  const houses = [1, 2, 3].map((i) => home(i, { zipCode: "78701" }));
+  const homes = [...units, ...houses];
+  const rows = evaluate(homes, ledger, "buy", { computed: commute(Object.fromEntries(homes.map((h) => [h.id, 10]))) });
+  const r = buildResult(rows, ledger, "buy", "Austin, TX", source);
+
+  expect(r.totals.matches).toBe(8); // counts are still homes
+  expect(r.results.length).toBe(4); // but the list shows one card per building
+  const building = r.results.find((h) => h.units)!;
+  expect(building.building).toBe("1801 Lavaca St");
+  expect(building.units!.map((u) => u.unit).sort()).toEqual(["Apt 4K", "Apt 5K", "Apt 6K", "Apt 7K", "Apt 8K"]);
+  expect(summarize(r)).toContain("ONE BUILDING, 5 units in this group");
+});

@@ -28,6 +28,7 @@ function short(n: number, intent: "buy" | "rent") {
 const baseZ = (kind: PinKind, major: boolean) => ({ off: 0, near: 100, match: 200 })[kind] + (major ? 500 : 0);
 
 function pinLabel(h: HomeCard, intent: "buy" | "rent") {
+  if (h.units) return `${h.units.length} units`;
   if (h.offMarket) return h.estimate ? `~${short(h.estimate.value, intent)}` : "•";
   return h.price != null ? short(h.price, intent) : "•";
 }
@@ -98,7 +99,7 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
     for (const { home: h, kind } of pins) {
       if (h.latitude == null || h.longitude == null) continue;
       const at = L.latLng(h.latitude, h.longitude);
-      const title = `${pinLabel(h, intent)}, ${h.address}${h.nearMiss ? ` (misses ${h.nearMiss.label})` : h.offMarket ? " (not on the market)" : ""}`;
+      const title = `${pinLabel(h, intent)}, ${h.units ? h.building ?? h.address : h.address}${h.nearMiss ? ` (misses ${h.nearMiss.label})` : h.offMarket ? " (not on the market)" : ""}`;
       const mk = L.marker(at, {
         icon: L.divIcon({
           className: "mpin-wrap", iconSize: [0, 0],

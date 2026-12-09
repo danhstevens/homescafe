@@ -21,6 +21,36 @@ function fmtPrice(n: number | undefined, intent: "buy" | "rent") {
 
 const counts = (c: Criterion) => !c.declined && c.check.kind !== "other";
 
+/** "$425K–$599K", "2–3 bd": a range when values differ. */
+function range(vals: (number | undefined)[], fmt: (n: number) => string): string | undefined {
+  const v = vals.filter((x): x is number => x != null);
+  if (!v.length) return undefined;
+  const lo = Math.min(...v), hi = Math.max(...v);
+  return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
+}
+const UNITS_SHOWN = 3;
+
+function UnitList({ units, intent, openLink }: { units: HomeCard[]; intent: "buy" | "rent"; openLink: (h: string) => void }) {
+  const [all, setAll] = useState(false);
+  const sorted = [...units].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+  const list = all ? sorted : sorted.slice(0, UNITS_SHOWN);
+  return (
+    <ul class="units">
+      {list.map((u) => (
+        <li key={u.id}>
+          <span class="u-name">{u.unit ?? u.address}</span>
+          <span class="u-price">{u.offMarket ? (u.estimate ? `Est. ${fmtPrice(u.estimate.value, intent)}` : "n/a") : fmtPrice(u.price, intent)}</span>
+          {u.links[0] ? <a href={u.links[0].href} onClick={(e) => { e.preventDefault(); openLink(u.links[0]!.href); }} title={u.links[0].label}>↗</a> : <span />}
+          <span class="u-facts">{[u.bedrooms != null && `${u.bedrooms} bd`, u.bathrooms != null && `${u.bathrooms} ba`, u.squareFootage && `${u.squareFootage.toLocaleString()} sqft`].filter(Boolean).join(" · ")}</span>
+        </li>
+      ))}
+      {sorted.length > UNITS_SHOWN && (
+        <li class="u-more"><button onClick={() => setAll(!all)}>{all ? "Show fewer" : `+${sorted.length - UNITS_SHOWN} more units`}</button></li>
+      )}
+    </ul>
+  );
+}
+
 function toInput(c: Criterion): CriterionInput {
   return { id: c.id, label: c.label, tier: c.tier, mode: c.mode, weight: c.weight, check: c.check, proxy: c.proxy };
 }
@@ -124,10 +154,12 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
     if (isSel && selected?.from === "map") ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [isSel, selected]);
   const byId = useMemo(() => new Map(ledger.map((c) => [c.id, c])), [ledger]);
+  const units = home.units;
+  const all = units ?? [home];
   const facts = [
-    home.bedrooms != null && `${home.bedrooms} bd`,
-    home.bathrooms != null && `${home.bathrooms} ba`,
-    home.squareFootage && `${home.squareFootage.toLocaleString()} sqft`,
+    range(all.map((u) => u.bedrooms), (n) => `${n}`)?.concat(" bd"),
+    range(all.map((u) => u.bathrooms), (n) => `${n}`)?.concat(" ba"),
+    range(all.map((u) => u.squareFootage || undefined), (n) => n.toLocaleString())?.concat(" sqft"),
     home.yearBuilt && `built ${home.yearBuilt}`,
     home.offMarket && home.lastSale && `last sold ${fmtPrice(home.lastSale.price, "buy")} in ${home.lastSale.date.slice(0, 4)}`,
   ].filter(Boolean).join(" · ");
@@ -142,10 +174,12 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
       <Photo home={home} />
       <div class="card-body">
         <header class="card-head">
-          {home.offMarket
+          {units
+            ? <div class="price">{range(units.map((u) => (u.offMarket ? u.estimate?.value : u.price)), (n) => fmtPrice(n, intent)) ?? "Price n/a"} <span class="units-badge" title="Several units in this building fit; they share one card.">{units.length} units</span></div>
+            : home.offMarket
             ? <div class="price">{home.estimate ? <>Est. {fmtPrice(home.estimate.value, intent)}</> : <span class="price-none">No asking price</span>} <span class="off-badge" title="From public records: this home isn't listed for sale or rent right now.">Not on the market</span></div>
             : <div class="price">{fmtPrice(home.price, intent)}</div>}
-          <div class="addr">{home.address}{home.city ? `, ${home.city}` : ""}</div>
+          <div class="addr">{units ? home.building ?? home.address : home.address}{home.city ? `, ${home.city}` : ""}</div>
           <div class="facts">{facts || home.propertyType}</div>
         </header>
         {home.nearMiss && (
@@ -157,6 +191,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
             <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · {open ? "hide receipt" : "show receipt"}
           </button>
         )}
+        {open && units && <div class="receipt-for">For {home.unit ?? "the best unit"}; location checks apply to the whole building.</div>}
         {open && (
           <ul class="receipt">
             {home.receipts.filter((r) => !byId.get(r.criterionId)?.declined).map((r) => (
@@ -168,11 +203,13 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
             ))}
           </ul>
         )}
-        <footer class="links">
-          {home.links.map((l) => (
-            <a key={l.href} href={l.href} onClick={(e) => { e.preventDefault(); openLink(l.href); }}>{l.label} ↗</a>
-          ))}
-        </footer>
+        {units
+          ? <UnitList units={units} intent={intent} openLink={openLink} />
+          : <footer class="links">
+              {home.links.map((l) => (
+                <a key={l.href} href={l.href} onClick={(e) => { e.preventDefault(); openLink(l.href); }}>{l.label} ↗</a>
+              ))}
+            </footer>}
       </div>
     </article>
   );

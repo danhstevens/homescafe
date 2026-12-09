@@ -155,3 +155,16 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .card { cursor: pointer; transition: box-shadow .12s, border-color .12s; }
 .card:hover { border-color: color-mix(in srgb, var(--fg) 25%, var(--line)); }
 .card.selected { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }
+
+/* buildings with several qualifying units */
+.units-badge { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--met) 14%, transparent); color: var(--met); }
+.units { list-style: none; margin: 2px 0 0; padding: 0; font-size: 13px; border-top: 1px solid var(--line); margin-top: auto; }
+.units li { display: grid; grid-template-columns: 1fr auto auto; column-gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.units li:last-child { border-bottom: 0; }
+.u-name { font-weight: 600; white-space: nowrap; }
+.u-price { font-weight: 600; }
+.u-facts { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.units a { color: var(--accent); text-decoration: none; }
+.u-more { display: block !important; }
+.u-more button { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+.receipt-for { font-size: 12px; color: var(--muted); }

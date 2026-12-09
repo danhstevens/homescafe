@@ -117,6 +117,11 @@ export type HomeCard = {
   photos?: Photos;
   /** Set on near misses: the one hard filter this home misses. */
   nearMiss?: NearMiss;
+  /** Unit (e.g. "Apt 4K") and building street address, for homes in a multi-unit building. */
+  unit?: string;
+  building?: string;
+  /** Set when several units in one building qualify: all of them (this one first), shown as one card. */
+  units?: HomeCard[];
 };
 
 export type Extreme = { label: string; homes: { id: string; address: string; value: string }[] };
@@ -169,8 +174,44 @@ function toCard(e: Evaluated, nearMiss?: NearMiss): HomeCard {
     links: portalLinks(l),
     photos: l.latitude != null && l.longitude != null ? photoUrls(l.latitude, l.longitude) : undefined,
     nearMiss,
+    ...(l.addressLine2 && l.addressLine1 ? { unit: l.addressLine2, building: l.addressLine1 } : {}),
   };
 }
+
+/**
+ * Units in one building (same street address, different unit) share a card and a
+ * map pin, so one complex can't fill the list. A group sits where its best unit ranks.
+ */
+type Group = { lead: Evaluated; rest: Evaluated[] };
+
+export function buildingKey(l: Listing): string | undefined {
+  if (!l.addressLine1 || !l.addressLine2) return undefined;
+  return `${l.addressLine1.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${l.zipCode ?? l.city ?? ""}`;
+}
+
+function byBuilding(rows: Evaluated[], also: (e: Evaluated) => string = () => ""): Group[] {
+  const out: Group[] = [];
+  const at = new Map<string, Group>();
+  for (const e of rows) {
+    const b = buildingKey(e.listing);
+    const k = b && `${b}#${also(e)}`;
+    const g = k ? at.get(k) : undefined;
+    if (g) { g.rest.push(e); continue; }
+    const ng: Group = { lead: e, rest: [] };
+    out.push(ng);
+    if (k) at.set(k, ng);
+  }
+  return out;
+}
+
+function groupCard(g: Group, nearMiss?: NearMiss): HomeCard {
+  const card = toCard(g.lead, nearMiss);
+  if (g.rest.length) card.units = [g.lead, ...g.rest].map((e) => ({ ...toCard(e), photos: undefined }));
+  return card;
+}
+
+/** Near misses group only with units in the same building that miss the same thing. */
+const nearGroups = (rows: Evaluated[], ledger: Criterion[]) => byBuilding(nearMissRows(rows, ledger), (e) => e.misses[0]!);
 
 const MAX_RESULTS = 25;
 const MAX_NEAR = 6;
@@ -184,11 +225,13 @@ const MAX_OFF = 12;
 function shownRows(evaluated: Evaluated[], ledger: Criterion[]): Evaluated[] {
   const listed = evaluated.filter((e) => !e.listing.offMarket);
   const off = evaluated.filter((e) => e.listing.offMarket && e.misses.length === 0);
-  return [
-    ...rank(listed.filter((e) => e.misses.length === 0)).slice(0, MAX_RESULTS),
-    ...nearMissRows(listed, ledger).slice(0, MAX_NEAR),
-    ...rank(off).slice(0, MAX_OFF),
+  const groups = [
+    ...byBuilding(rank(listed.filter((e) => e.misses.length === 0))).slice(0, MAX_RESULTS),
+    ...nearGroups(listed, ledger).slice(0, MAX_NEAR),
+    ...byBuilding(rank(off)).slice(0, MAX_OFF),
   ];
+  // Each card's lead home first, so per-home lookups reach every card before extra units.
+  return [...groups.map((g) => g.lead), ...groups.flatMap((g) => g.rest)];
 }
 
 export async function runSearch(args: SearchArgs): Promise<SearchResult> {
@@ -337,13 +380,14 @@ export function buildResult(
       inArea: evaluated.length, matches: matches.length, confirmed: confirmed(matches), nearMisses: near.length,
       ...(source.offMarket ? { offMarket: { inArea: source.offMarket.count, matches: off.length, confirmed: confirmed(off) } } : {}),
     },
-    results: matches.slice(0, MAX_RESULTS).map((e) => toCard(e)),
-    nearMisses: near.slice(0, MAX_NEAR).map((e) => {
+    results: byBuilding(matches).slice(0, MAX_RESULTS).map((g) => groupCard(g)),
+    nearMisses: byBuilding(near, (e) => e.misses[0]!).slice(0, MAX_NEAR).map((g) => {
+      const e = g.lead;
       const c = byId.get(e.misses[0]!)!;
       const r = e.receipts.find((x) => x.criterionId === c.id);
-      return toCard(e, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) });
+      return groupCard(g, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) });
     }),
-    offMarket: off.slice(0, MAX_OFF).map((e) => toCard(e)),
+    offMarket: byBuilding(off).slice(0, MAX_OFF).map((g) => groupCard(g)),
     relaxations: relaxations(evaluated, ledger, intent, narrowedBy),
     anchors: [],
     extremes: extremesOf(matches, ledger, intent),
@@ -359,6 +403,7 @@ export function summarize(r: SearchResult): string {
   const priceOf = (h: HomeCard) => !h.offMarket ? price(h.price)
     : h.estimate ? `NOT ON THE MARKET, est. ${price(h.estimate.value)} (automated estimate)`
     : `NOT ON THE MARKET${h.lastSale ? `, last sold ${price(h.lastSale.price)} in ${h.lastSale.date.slice(0, 4)}` : ""}`;
+  const unitsLine = (h: HomeCard) => !h.units ? "" : `; ONE BUILDING, ${h.units.length} units in this group (treat as one place, not ${h.units.length} picks): ${h.units.map((u) => `${u.unit ?? u.address} ${priceOf(u)}, ${u.bedrooms ?? "?"}bd/${u.bathrooms ?? "?"}ba${u.squareFootage ? `, ${u.squareFootage.toLocaleString()} sqft` : ""} (id ${u.id})`).join("; ")}`;
   const facts = (h: HomeCard) => [priceOf(h), h.bedrooms != null ? `${h.bedrooms}bd` : null, h.bathrooms != null ? `${h.bathrooms}ba` : null, h.squareFootage ? `${h.squareFootage.toLocaleString()} sqft` : null, h.yearBuilt ? `built ${h.yearBuilt}` : null].filter(Boolean).join(", ");
 
   const off = r.source.offMarket;
@@ -376,26 +421,26 @@ export function summarize(r: SearchResult): string {
     for (const x of r.extremes) lines.push(`- ${x.label}: ${x.homes.map((h) => `${h.address} (id ${h.id}) ${h.value}`).join("; ")}`);
   }
   if (r.results.length) {
-    lines.push(`Top ${Math.min(r.results.length, 10)} matches by fit:`);
+    lines.push(`Top ${Math.min(r.results.length, 10)} matches by fit${r.results.some((h) => h.units) ? " (units in one building are one entry)" : ""}:`);
     r.results.slice(0, 10).forEach((h, i) => {
       const ev = h.receipts.filter((x) => { const c = byId.get(x.criterionId); return c && !c.declined && c.check.kind !== "other" && c.check.kind !== "field"; })
         .map((x) => `${byId.get(x.criterionId)!.label}: ${x.status} (${x.evidence})`);
       const missedPrefs = h.receipts.filter((x) => x.status === "missed").map((x) => byId.get(x.criterionId)?.label);
-      lines.push(`${i + 1}. ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; fit ${h.fit}${missedPrefs.length ? `; misses nice-to-haves: ${missedPrefs.join(", ")}` : ""}${ev.length ? `; ${ev.join("; ")}` : ""}`);
+      lines.push(`${i + 1}. ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; fit ${h.fit}${missedPrefs.length ? `; misses nice-to-haves: ${missedPrefs.join(", ")}` : ""}${ev.length ? `; ${ev.join("; ")}` : ""}${unitsLine(h)}`);
     });
   } else {
     lines.push("No homes pass every hard filter.");
   }
   if (r.nearMisses.length) {
     lines.push("Near misses (each misses exactly one hard filter):");
-    for (const h of r.nearMisses) lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; misses "${h.nearMiss!.label}": ${h.nearMiss!.gap ?? h.nearMiss!.evidence}`);
+    for (const h of r.nearMisses) lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; misses "${h.nearMiss!.label}": ${h.nearMiss!.gap ?? h.nearMiss!.evidence}${unitsLine(h)}`);
   }
   if (r.offMarket.length) {
     lines.push("Not on the market (public records; can't be bought or rented today, but fit and could be watched or approached; an estimate is never an asking price):");
     r.offMarket.slice(0, 8).forEach((h) => {
       const ev = h.receipts.filter((x) => { const c = byId.get(x.criterionId); return c && !c.declined && c.check.kind !== "other"; })
         .filter((x) => x.status !== "met" || byId.get(x.criterionId)!.check.kind !== "field").map((x) => `${byId.get(x.criterionId)!.label}: ${x.status} (${x.evidence})`);
-      lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}${ev.length ? `; ${ev.join("; ")}` : ""}`);
+      lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}${ev.length ? `; ${ev.join("; ")}` : ""}${unitsLine(h)}`);
     });
   }
   if (r.relaxations.length) {
