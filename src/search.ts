@@ -9,7 +9,7 @@ import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
 import { bboxOf, center, type LatLng } from "./geo.ts";
 import { CriterionInput, isActive, normalizeLedger, type Criterion } from "./engine/ledger.ts";
-import { evaluate, evaluateOne, rank, type Context, type Evaluated, type Receipt } from "./engine/evaluate.ts";
+import { evaluate, evaluateOne, money, rank, type Context, type Evaluated, type Receipt } from "./engine/evaluate.ts";
 import { enrich, needsEnrichment } from "./engine/enrich.ts";
 import { gapRatio, gapText, relaxations, type NearMiss, type Relaxation } from "./engine/relax.ts";
 
@@ -119,6 +119,8 @@ export type HomeCard = {
   nearMiss?: NearMiss;
 };
 
+export type Extreme = { label: string; homes: { id: string; address: string; value: string }[] };
+
 export type Anchor = { criterionId: string; label: string; lat: number; lng: number };
 
 export type SearchResult = {
@@ -140,6 +142,8 @@ export type SearchResult = {
   offMarket: HomeCard[];
   relaxations: Relaxation[];
   anchors: Anchor[];
+  /** Best homes across ALL matches by each measurable thing, so "which is cheapest / closest" isn't answered from the top 10 only. */
+  extremes: Extreme[];
   source: {
     listingsFetchedAt: number; truncated: boolean; totalAvailable: number;
     /** market "all": homes from public records that aren't listed. */
@@ -222,7 +226,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
     for (const c of ledger) {
       c.method = en.methods.get(c.id) ?? c.method;
       // A check that couldn't run at all gets its reason in the ledger, not just per home.
-      if (!en.computed.has(c.id) && en.pending.has(c.id)) c.note = en.pending.get(c.id);
+      if (en.pending.has(c.id)) c.note = en.pending.get(c.id);
       const a = en.anchors.get(c.id);
       if (a) anchors.push({ criterionId: c.id, label: a.label, lat: a.lat, lng: a.lng });
     }
@@ -249,6 +253,8 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
 
   const result = buildResult(evaluated, ledger, args.intent, areaLabel(area), source, narrowedBy(ledger, pre), query);
   result.anchors = anchors;
+  const byListing = new Map(evaluated.map((e) => [e.listing.id, e.listing]));
+  for (const x of result.extremes) for (const h of x.homes) { const l = byListing.get(h.id); if (l) rememberHome(args.intent, l); }
   return result;
 }
 
@@ -340,6 +346,7 @@ export function buildResult(
     offMarket: off.slice(0, MAX_OFF).map((e) => toCard(e)),
     relaxations: relaxations(evaluated, ledger, intent, narrowedBy),
     anchors: [],
+    extremes: extremesOf(matches, ledger, intent),
     source,
   };
 }
@@ -363,6 +370,10 @@ export function summarize(r: SearchResult): string {
   for (const c of r.ledger) {
     if (c.declined) { lines.push(`- DECLINED "${c.label}": ${c.note} Tell the user this plainly.`); continue; }
     lines.push(`- [${c.tier}/${c.mode}] ${c.label}${c.method ? ` | ${c.method}` : ""}${c.note ? ` | NOTE: ${c.note}` : ""}`);
+  }
+  if (r.extremes.length && r.totals.matches > 3) {
+    lines.push(`Best across ALL ${r.totals.matches} matches (use these for "which is cheapest / shortest / closest" questions, not just the top list):`);
+    for (const x of r.extremes) lines.push(`- ${x.label}: ${x.homes.map((h) => `${h.address} (id ${h.id}) ${h.value}`).join("; ")}`);
   }
   if (r.results.length) {
     lines.push(`Top ${Math.min(r.results.length, 10)} matches by fit:`);
@@ -393,7 +404,7 @@ export function summarize(r: SearchResult): string {
   }
   if (off?.truncated) lines.push(`Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
   if (r.source.truncated) lines.push(`Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
-  lines.push("The widget shows all of this with photos and lets the user edit criteria. Keep your reply short: highlight 2-3 homes and the most useful relaxation, and mention any declined or unverifiable criteria.");
+  lines.push("REPLY STYLE: the user already sees the HomesCafe widget with every home, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts), the most useful trade-off with its count, and anything declined or not yet verified. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.");
   return lines.join("\n");
 }
 
@@ -404,7 +415,28 @@ export function errorResult(err: unknown, args: Partial<SearchArgs>): SearchResu
   return {
     view: "results", query: { area: args.area ?? {}, intent: args.intent ?? "buy", criteria: args.criteria ?? [] },
     intent: args.intent ?? "buy", areaLabel: "", ledger: [], totals: { inArea: 0, matches: 0, confirmed: 0, nearMisses: 0 },
-    results: [], nearMisses: [], offMarket: [], relaxations: [], anchors: [],
+    results: [], nearMisses: [], offMarket: [], relaxations: [], anchors: [], extremes: [],
     source: { listingsFetchedAt: 0, truncated: false, totalAvailable: 0 }, error: msg,
   };
+}
+
+/** Top 3 matches by price, size and each commute/distance criterion. */
+function extremesOf(matches: Evaluated[], ledger: Criterion[], intent: Intent): Extreme[] {
+  const out: Extreme[] = [];
+  const addr = (l: Listing) => (l.addressLine1 ? [l.addressLine1, l.addressLine2].filter(Boolean).join(", ") : l.formattedAddress);
+  const pick = (label: string, val: (e: Evaluated) => number | undefined, fmt: (e: Evaluated, v: number) => string, dir: 1 | -1) => {
+    const rows = matches.map((e) => ({ e, v: val(e) })).filter((r): r is { e: Evaluated; v: number } => r.v != null)
+      .sort((a, b) => dir * (a.v - b.v)).slice(0, 3);
+    if (rows.length) out.push({ label, homes: rows.map(({ e, v }) => ({ id: e.listing.id, address: addr(e.listing), value: fmt(e, v) })) });
+  };
+  for (const c of ledger) {
+    if (!isActive(c) || (c.check.kind !== "commute" && c.check.kind !== "near" && c.check.kind !== "distance")) continue;
+    const receipt = (e: Evaluated) => e.receipts.find((r) => r.criterionId === c.id);
+    pick(`Shortest/closest for "${c.label}"`, (e) => { const r = receipt(e); return r?.status === "met" ? r.value : undefined; }, (e) => receipt(e)!.evidence, 1);
+  }
+  pick("Lowest price", (e) => e.listing.price, (_e, v) => (intent === "rent" ? `$${v.toLocaleString()}/mo` : money(v)), 1);
+  // Unit listings sometimes carry the whole building's size; skip sizes no unit plausibly has.
+  const plausible = (l: Listing) => l.squareFootage && l.squareFootage <= (l.propertyType === "Single Family" ? 15_000 : 5_000) && l.squareFootage <= 1_500 * Math.max(2, (l.bedrooms ?? 0) + 1);
+  pick("Largest", (e) => (plausible(e.listing) ? e.listing.squareFootage : undefined), (_e, v) => `${v.toLocaleString()} sqft`, -1);
+  return out;
 }

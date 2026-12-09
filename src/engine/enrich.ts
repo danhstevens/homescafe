@@ -58,15 +58,20 @@ export async function enrich(listings: Listing[], ledger: Criterion[], focus: La
   });
   await Promise.race([Promise.all(jobs), Bun.sleep(budgetMs)]);
   for (const c of crits) {
-    if (!done.has(c.id)) out.pending.set(c.id, `Still loading ${SOURCE[c.check.kind]} for this area; ask again in a minute`);
+    if (done.has(c.id)) continue;
+    const got = out.computed.get(c.id)?.size ?? 0;
+    out.pending.set(c.id, got
+      ? `Still checking ${SOURCE[c.check.kind]}: ${got.toLocaleString()} of ${listings.length.toLocaleString()} homes done; ask again in a minute for the rest`
+      : `Still loading ${SOURCE[c.check.kind]} for this area; ask again in a minute`);
   }
-  // A job that finishes late must not change a result we've already returned.
-  const snapshot: Enrichment = { computed: new Map([...out.computed].filter(([id]) => done.has(id))), pending: out.pending, methods: out.methods, anchors: out.anchors };
+  // Copy what's in so far: a job that finishes late must not change a result we've already returned.
+  const snapshot: Enrichment = { computed: new Map([...out.computed].map(([id, m]) => [id, new Map(m)])), pending: out.pending, methods: out.methods, anchors: out.anchors };
   return snapshot;
 }
 
 async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined, out: Enrichment): Promise<void> {
   const receipts = new Map<string, Receipt>();
+  out.computed.set(c.id, receipts); // visible as it fills, so a slow check can return partial results
   const put = (l: Listing, status: Receipt["status"], evidence: string, value?: number) =>
     receipts.set(l.id, { criterionId: c.id, status, evidence, value });
   const check = c.check;
@@ -131,10 +136,11 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
     default:
       return;
   }
-  out.computed.set(c.id, receipts);
 }
 
-const MAX_SPEED_MPS = { drive: 36, bike: 9, walk: 2.2 }; // generous upper bounds for a straight-line lower bound
+// Upper bounds on straight-line speed (routes are never shorter than a straight line),
+// so distance / speed is a safe lower bound on travel time.
+const MAX_SPEED_MPS = { drive: 36, bike: 7, walk: 2 };
 
 async function commute(
   check: CheckOf<"commute">, dest: Place, listings: Listing[],
@@ -144,16 +150,16 @@ async function commute(
   const factor = mode === "drive" && check.rushHour ? RUSH_HOUR_FACTOR : 1;
   const ceiling = check.maxMinutes + COMMUTE_STEP;
   // Homes provably too far are settled without routing them.
-  const toRoute: Listing[] = [];
+  const toRoute: { l: Listing; m: number }[] = [];
   for (const l of listings) {
     const m = haversine(pt(l), dest);
     const lb = (m / MAX_SPEED_MPS[mode] / 60) * factor;
-    if (lb > ceiling * 1.5) put(l, "missed", `At least ${round(lb)} min: ${fmtMiles(m)} away in a straight line`, lb);
-    else toRoute.push(l);
+    if (lb > ceiling) put(l, "missed", `At least ${round(lb)} min: ${fmtMiles(m)} away in a straight line`, lb);
+    else toRoute.push({ l, m });
   }
-  const mins = await travelMinutes(toRoute.map(pt), dest, mode);
-  toRoute.forEach((l, i) => {
-    const free = mins[i];
+  // Closest first: if routing is slow, the homes most likely to qualify are done first.
+  toRoute.sort((a, b) => a.m - b.m);
+  const settle = (l: Listing, free: number | null | undefined) => {
     if (free === undefined) return put(l, "unknown", "Routing service didn't answer for this home; ask again in a minute");
     if (free === null) return put(l, "unknown", "No route found");
     const est = free * factor;
@@ -162,5 +168,7 @@ async function commute(
       ? `~${round(est)} min at rush hour (${round(free)} min free-flow × ${RUSH_HOUR_FACTOR}, estimate)`
       : `${round(free)} min ${mode === "drive" ? "drive, free-flow" : mode === "bike" ? "by bike" : "walk"} (OSRM)`;
     put(l, ok ? "met" : "missed", ev, est);
-  });
+  };
+  const mins = await travelMinutes(toRoute.map((r) => pt(r.l)), dest, mode, (i, m) => settle(toRoute[i]!.l, m));
+  toRoute.forEach((r, i) => { if (mins[i] === undefined) settle(r.l, undefined); });
 }

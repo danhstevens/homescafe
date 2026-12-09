@@ -22,10 +22,15 @@ const k = (p: LatLng) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
  * no route, undefined when the router failed for that batch (callers say "unknown").
  * Results are cached per origin/destination pair, so refining a search never re-routes.
  */
-export async function travelMinutes(origins: LatLng[], dest: LatLng, mode: TravelMode): Promise<(number | null | undefined)[]> {
+export async function travelMinutes(
+  origins: LatLng[], dest: LatLng, mode: TravelMode,
+  /** Called as each batch lands, so callers can use partial results. */
+  onResult?: (i: number, minutes: number | null) => void,
+): Promise<(number | null | undefined)[]> {
   const ns = `route:${mode}`;
   const dk = k(dest);
   const out: (number | null | undefined)[] = origins.map((o) => cacheGet<number | null>(ns, `${k(o)}>${dk}`)?.value);
+  out.forEach((m, i) => { if (m !== undefined) onResult?.(i, m); });
   const todo = origins.map((o, i) => ({ o, i })).filter(({ i }) => out[i] === undefined);
 
   const batches: { o: LatLng; i: number }[][] = [];
@@ -41,6 +46,7 @@ export async function travelMinutes(origins: LatLng[], dest: LatLng, mode: Trave
       const min = sec == null ? null : Math.round((sec / 60) * 10) / 10;
       out[i] = min;
       cachePut(ns, `${k(o)}>${dk}`, min, 30 * DAY);
+      onResult?.(i, min);
     });
   })));
 

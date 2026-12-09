@@ -20,6 +20,8 @@ export type Evaluated = {
   unverified: string[];
   /** 0-100, from preferences only. */
   score: number;
+  /** 0-1: how comfortably commute/distance limits are met (12 min beats 29 min on "under 30"). Tie-breaker. */
+  slack: number;
   unknowns: number;
 };
 
@@ -158,7 +160,17 @@ export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy"
   }
   const score = totalWeight ? Math.round((100 * got) / totalWeight) : 100;
   const unknowns = active.filter((c) => byId.get(c.id)?.status === "unknown").length;
-  return { listing, receipts, misses, unverified, score, unknowns };
+  let slackSum = 0, slackN = 0;
+  for (const c of active) {
+    const ck = c.check;
+    const limit = ck.kind === "commute" ? ck.maxMinutes : ck.kind === "near" || ck.kind === "distance" ? ck.withinMiles : undefined;
+    const r = byId.get(c.id)!;
+    if (!limit || r.status !== "met" || r.value == null) continue;
+    slackSum += Math.max(0, Math.min(1, (limit - r.value) / limit));
+    slackN++;
+  }
+  const slack = slackN ? slackSum / slackN : 0;
+  return { listing, receipts, misses, unverified, score, slack, unknowns };
 }
 
 export function evaluate(listings: Listing[], ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated[] {
@@ -170,6 +182,7 @@ export function rank(rows: Evaluated[]): Evaluated[] {
   return [...rows].sort((a, b) =>
     a.unverified.length - b.unverified.length ||
     b.score - a.score ||
+    b.slack - a.slack ||
     a.unknowns - b.unknowns ||
     // At equal fit, listed homes first: they're the ones you can act on today.
     Number(!!a.listing.offMarket) - Number(!!b.listing.offMarket) ||
