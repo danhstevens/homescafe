@@ -38,4 +38,4 @@ Bun and TypeScript throughout: `Bun.serve` for HTTP, `bun:sqlite` for the cache 
 
 ## Tests
 
-Tests are hermetic: `test/setup.ts` points the cache at a temp file, blanks the RentCast key and makes any `fetch` throw. Keep it that way. Engine logic is tested through its pure functions (`evaluate`, `buildResult`, `relaxations`, `priceContexts`, `buildComparison`); name tests after the behavior they protect.
+Tests are hermetic: `test/setup.ts` points the cache at a temp file, blanks the RentCast key and makes any `fetch` throw. Keep it that way. Engine logic is tested through its pure functions (`evaluate`, `buildResult`, `relaxations`, `priceContexts`, `buildComparison`); name tests after the behavior they protect. When a test needs the pipeline to run, `test/rentcast-stub.ts` stands in for RentCast and records the requests: `test/mcp.test.ts` drives the real server through an MCP client, and `test/listings.test.ts` covers listing reuse and paging. CI (`.github/workflows/ci.yml`) runs the typecheck and the tests on every push.

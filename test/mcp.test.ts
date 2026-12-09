@@ -1,0 +1,209 @@
+// The server as ChatGPT reaches it: a real MCP client and the real server, joined in memory.
+// Only RentCast is stubbed; every other outside source is unreachable, as in all tests.
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Comparison } from "../src/compare.ts";
+import { config } from "../src/config.ts";
+import type { HomeDetails } from "../src/details.ts";
+import { createServer, WIDGET_URI } from "../src/mcp.ts";
+import type { SearchResult } from "../src/search.ts";
+import { page, stubRentcast } from "./rentcast-stub.ts";
+
+const idOf = (n: number) => `${n}-Elm-St,-Denver,-CO-80202`;
+const listing = (n: number, bedrooms: number, price: number) => ({
+  id: idOf(n), formattedAddress: `${n} Elm St, Denver, CO 80202`, addressLine1: `${n} Elm St`, city: "Denver", state: "CO", zipCode: "80202",
+  latitude: 39.75 + n / 100_000, longitude: -104.99, propertyType: "Single Family", bedrooms, bathrooms: 2, squareFootage: 1_800, yearBuilt: 1990,
+  daysOnMarket: 12, status: "Active", price,
+});
+/** Six active listings in ZIP 80202. Against "3+ beds, under $750K": three fit, two miss one must-have, one misses both. */
+const LISTED = [listing(101, 3, 600_000), listing(202, 4, 700_000), listing(303, 3, 780_000), listing(404, 2, 500_000), listing(505, 3, 650_000), listing(606, 1, 900_000)];
+/** Public records: 101 has a garage, 202 has none, and nobody else has a record at all. */
+const RECORDS: Record<string, object> = {
+  [idOf(101)]: { id: idOf(101), features: { garage: true, garageSpaces: 2 }, owner: { names: ["Jane Doe"], mailingAddress: { formattedAddress: "PO Box 1" } } },
+  [idOf(202)]: { id: idOf(202), features: { garage: false } },
+};
+
+const SEARCH = {
+  area: { zipCode: "80202" },
+  criteria: [
+    { label: "3+ beds", tier: "listed", mode: "filter", check: { kind: "field", field: "bedrooms", op: ">=", value: 3 } },
+    { label: "Under $750K", tier: "listed", mode: "filter", check: { kind: "field", field: "price", op: "<=", value: 750_000 } },
+    { label: "Garage", tier: "listed", mode: "preference", weight: 3, check: { kind: "record", feature: "garage" } },
+    { label: "Near a park", tier: "computed", mode: "preference", check: { kind: "near", place: "park", withinMiles: 1 } },
+    { label: "Good light", tier: "judged", mode: "preference", check: { kind: "other" } },
+    { label: "Mostly white neighborhood", tier: "judged", mode: "filter", check: { kind: "other" } },
+  ],
+};
+
+let client: Client;
+let rentcast: ReturnType<typeof stubRentcast>;
+let down: number | undefined; // when set, RentCast answers every request with this status
+let quiet: { mockRestore(): void };
+let found: Awaited<ReturnType<typeof call<SearchResult>>>;
+let firstSearchRequests: string[];
+
+async function call<T>(name: string, args: object) {
+  const r = await client.callTool({ name, arguments: args as Record<string, unknown> });
+  return { text: (r.content as { text: string }[])[0]!.text, data: r.structuredContent as T, isError: r.isError === true };
+}
+
+beforeAll(async () => {
+  quiet = spyOn(console, "error").mockImplementation(() => {}); // failed lookups are logged; the tests read them from the results
+  rentcast = stubRentcast((url) => {
+    if (down) return new Response("unavailable", { status: down });
+    if (url.pathname === "/v1/listings/sale") return page(LISTED, LISTED.length);
+    const record = RECORDS[decodeURIComponent(url.pathname.split("/").pop()!)];
+    return record ? Response.json(record) : new Response("{}", { status: 404 });
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  client = new Client({ name: "homescafe-tests", version: "0" });
+  await Promise.all([createServer().connect(serverSide), client.connect(clientSide)]);
+  found = await call<SearchResult>("search_homes", SEARCH);
+  firstSearchRequests = rentcast.paths();
+});
+
+afterAll(async () => {
+  await client.close();
+  rentcast.restore();
+  quiet.mockRestore();
+});
+
+test("the instructions open with the ledger rule and fair housing, where a host is sure to read them", () => {
+  const opening = client.getInstructions()!.slice(0, 512);
+  expect(opening).toContain("one entry per thing they asked for; never drop one");
+  expect(opening).toContain("Fair housing: never pass criteria about who lives somewhere");
+});
+
+test("three read-only tools; search and compare render in the widget, details is text", async () => {
+  const { tools } = await client.listTools();
+  expect(tools.map((t) => t.name)).toEqual(["search_homes", "get_home_details", "compare_homes"]);
+  for (const t of tools) expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+  const template = (name: string) => tools.find((t) => t.name === name)!._meta?.["openai/outputTemplate"];
+  expect(template("search_homes")).toBe(WIDGET_URI);
+  expect(template("compare_homes")).toBe(WIDGET_URI);
+  expect(template("get_home_details")).toBeUndefined();
+  // Only the area is required; a search with no criteria yet is still a search.
+  expect(tools[0]!.inputSchema).toMatchObject({ required: ["area"], properties: { criteria: {}, intent: {}, market: {}, sort: {}, sortCriterion: {} } });
+});
+
+test("the widget is one self-contained document that may load images only from this server", async () => {
+  const { resources } = await client.listResources();
+  expect(resources.map((r) => r.uri)).toEqual([WIDGET_URI]);
+  const doc = (await client.readResource({ uri: WIDGET_URI })).contents[0] as unknown as { text: string; mimeType: string; _meta: { ui: { csp: unknown } } };
+  expect(doc.mimeType).toBe("text/html;profile=mcp-app");
+  expect(doc.text).toStartWith("<!doctype html>");
+  expect(doc.text).toContain('<div id="root"></div>');
+  expect(doc.text).not.toMatch(/<script[^>]+\bsrc=|<link\b/i);
+  expect(doc._meta.ui.csp).toEqual({ connectDomains: [], resourceDomains: [config.publicUrl] });
+});
+
+test("a search checks every listing and answers in text for the model and data for the widget", () => {
+  expect(found.isError).toBe(false);
+  expect(found.data.totals).toMatchObject({ inArea: 6, matches: 3, confirmed: 3, nearMisses: 2 });
+  // Ranked by fit: the garage is the only nice-to-have that could be checked.
+  expect(found.data.results.map((h) => h.id)).toEqual([idOf(101), idOf(505), idOf(202)]);
+  expect(found.data.nearMisses.map((h) => [h.id, h.nearMiss?.gap])).toEqual([[idOf(303), "$30K over budget"], [idOf(404), "1 bed short"]]);
+  expect(found.data.relaxations.map((x) => [x.label, x.adds])).toEqual([["2+ beds instead of 3+", 1], ["Raise budget to $825K", 1]]);
+
+  expect(found.text).toStartWith("3 of 6 active for-sale listings in ZIP 80202 are CONFIRMED on every must-have");
+  expect(found.text).toContain(`1. 101 Elm St, Denver (id ${idOf(101)}): $600,000, 3bd, 2ba, 1,800 sqft, built 1990`);
+  expect(found.text).toContain('misses "Under $750K": $30K over budget');
+  expect(found.text).toContain("- Raise budget to $825K: +1 homes");
+});
+
+test("one listings request, looser than the must-haves, and a record lookup only for homes shown", () => {
+  expect(firstSearchRequests[0]).toBe("/listings/sale?status=Active&limit=500&zipCode=80202&price=*:900000&bedrooms=2:*&includeTotalCount=true&offset=0");
+  // Matches first, then near misses. 606 misses two must-haves, is never shown, and costs nothing.
+  expect(firstSearchRequests.slice(1)).toEqual([101, 202, 505, 303, 404].map((n) => `/properties/${idOf(n)}`));
+});
+
+test("what couldn't be checked is unknown with the reason, never a pass", () => {
+  const receipt = (n: number, criterionId: string) => found.data.results.find((h) => h.id === idOf(n))!.receipts.find((r) => r.criterionId === criterionId)!;
+  expect(receipt(101, "garage")).toMatchObject({ status: "met", evidence: "2-car garage (property record)" });
+  expect(receipt(202, "garage")).toMatchObject({ status: "missed", evidence: "No garage (property record)" });
+  expect(receipt(505, "garage")).toMatchObject({ status: "unknown", evidence: "No public property record found" });
+  // OpenStreetMap is unreachable in tests: the check stays in the ledger with the reason, on every home.
+  for (const h of found.data.results) expect(h.receipts.find((r) => r.criterionId === "near-a-park")).toMatchObject({ status: "unknown", evidence: "Couldn't reach OpenStreetMap places right now" });
+  expect(found.data.ledger.find((c) => c.id === "near-a-park")!.note).toBe("Couldn't reach OpenStreetMap places right now");
+  expect(found.text).toContain("Near a park: unknown (Couldn't reach OpenStreetMap places right now)");
+});
+
+test("every criterion comes back in the ledger, including the one that can't be checked and the one that's declined", () => {
+  expect(found.data.ledger.map((c) => c.label)).toEqual(SEARCH.criteria.map((c) => c.label));
+  expect(found.data.ledger.find((c) => c.label === "Good light")).toMatchObject({ tier: "judged", note: expect.stringContaining("Can't verify from data") });
+  // Sent as a must-have; declined, kept visible, and applied to nothing: three homes still match.
+  expect(found.data.ledger.find((c) => c.label === "Mostly white neighborhood")).toMatchObject({ declined: true, mode: "preference", note: expect.stringContaining("Fair housing") });
+  expect(found.text).toContain('- DECLINED "Mostly white neighborhood": Fair housing');
+});
+
+test("nothing returned names an owner or exposes a photo provider's key", async () => {
+  const details = await call<HomeDetails>("get_home_details", { id: idOf(101) });
+  const everything = JSON.stringify([found, details]);
+  expect(everything).not.toContain("Jane");
+  expect(everything).not.toContain("PO Box");
+  // Photos are links to this server's signed proxy.
+  expect(everything).not.toContain("googleapis.com");
+  for (const url of Object.values(found.data.results[0]!.photos ?? {})) expect(url).toStartWith(`${config.publicUrl}/img/`);
+});
+
+test("follow-ups about homes from the search cost no requests", async () => {
+  const before = rentcast.calls.length;
+  const details = await call<HomeDetails>("get_home_details", { id: idOf(101) });
+  expect(details.isError).toBe(false);
+  expect(details.data).toMatchObject({ view: "details", address: "101 Elm St, Denver, CO 80202", status: "For sale", price: 600_000, features: ["Garage, 2 spaces"] });
+  expect(details.text).toContain("Only state what's listed here; anything not listed is unknown.");
+
+  const compared = await call<Comparison>("compare_homes", { ids: [idOf(101), idOf(202)] });
+  expect(compared.isError).toBe(false);
+  expect(compared.data.view).toBe("compare");
+  // The receipts from the search carry over, so both views show the same evidence.
+  expect(compared.text).toContain("- Garage (nice): A [met] 2-car garage (property record) | B [missed] No garage (property record)");
+  expect(compared.text).toContain("- Price: A $600K | B $700K");
+  expect(compared.text).not.toContain("Mostly white");
+
+  const sorted = await call<SearchResult>("search_homes", { ...SEARCH, sort: "price_high" });
+  expect(sorted.data.results.map((h) => h.price)).toEqual([700_000, 650_000, 600_000]);
+  expect(sorted.text).toContain("sorted by price, highest first");
+
+  expect(rentcast.calls.length).toBe(before);
+});
+
+test("comparing a home nobody searched for says so instead of guessing", async () => {
+  const r = await call<Comparison>("compare_homes", { ids: [idOf(101), "999-Nowhere-Rd,-Denver,-CO-80202"] });
+  expect(r.isError).toBe(true);
+  expect(r.data.error).toContain("999-Nowhere-Rd,-Denver,-CO-80202");
+});
+
+test("arguments that don't fit the schema are rejected before anything is fetched", async () => {
+  const before = rentcast.calls.length;
+  const r = await call("search_homes", { area: { zipCode: "80203" }, criteria: [{ label: "Cozy", check: { kind: "vibes" } }] });
+  expect(r.isError).toBe(true);
+  expect(r.text).toContain("Invalid arguments for tool search_homes");
+  expect(r.text).toContain("criteria[0].check.kind");
+  expect(rentcast.calls.length).toBe(before);
+});
+
+test("a search with no area asks for one", async () => {
+  const r = await call<SearchResult>("search_homes", { area: {}, criteria: [] });
+  expect(r.isError).toBe(true);
+  expect(r.text).toBe("Give an area: city and state, a ZIP code, or a point with a radius.");
+  expect(r.data).toMatchObject({ view: "results", results: [], error: r.text });
+});
+
+test("when the listings provider fails, the search says so; it doesn't come back empty", async () => {
+  try {
+    down = 429;
+    const limited = await call<SearchResult>("search_homes", { area: { zipCode: "80204" }, criteria: [] });
+    expect(limited.isError).toBe(true);
+    expect(limited.text).toBe("The listings provider is rate-limiting us; try again in a minute.");
+
+    down = 500;
+    const broken = await call<SearchResult>("search_homes", { area: { zipCode: "80205" }, criteria: [] });
+    expect(broken.isError).toBe(true);
+    expect(broken.text).toStartWith("Listings provider error");
+    expect(broken.data.error).toBe(broken.text);
+  } finally {
+    down = undefined;
+  }
+});

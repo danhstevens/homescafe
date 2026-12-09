@@ -1,5 +1,7 @@
 # HomesCafe
 
+[![CI](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml/badge.svg)](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml)
+
 A ChatGPT app that finds US homes by any criteria.
 
 > "3+ beds under $750K in Denver, under 30 minutes to Union Station at rush hour, not in a flood zone, near a trailhead, with a garage, on a quiet street."
@@ -134,7 +136,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (80 tests; no network, no real cache) |
+| `test/` | `bun test` suite (117 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -146,6 +148,14 @@ bun test
 ```
 
 `/dev/preview?args=<search JSON>` renders the widget outside ChatGPT, and it mimics ChatGPT's host behavior closely enough to catch widget bugs locally. Without the national places extract (`scripts/build-places.sh` builds it on a server with ~15 GB free), place checks fall back to live Overpass queries. `bun scripts/smoke.ts <url>` exercises a running server with the official MCP client.
+
+### Tests
+
+`bun test` runs 117 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+
+- **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions.
+- **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.
+- **What costs money:** `test/listings.test.ts` pins down when a refined search reuses listings already fetched and how many pages a new area costs, and the end-to-end test asserts the exact RentCast requests a search makes.
 
 ## What I'd build next
 
