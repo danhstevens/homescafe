@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml/badge.svg)](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml)
 
-A ChatGPT app that finds US homes by any criteria.
+**Search beyond beds and baths.** A ChatGPT plugin that finds US homes by any criteria.
 
 > "3+ beds under $750K in Denver, under 30 minutes to Union Station at rush hour, not in a flood zone, near a trailhead, with a garage, on a quiet street."
 
@@ -89,7 +89,7 @@ This is enforced in two places:
 
 The backstop asks whether a criterion is about who lives somewhere, not whether it contains a sensitive word. "Near a race track", "diverse restaurants nearby" and "near the Jewish Community Center" are places and things, and they go through to the search. "Jewish community", "gay-friendly area", "English-speaking neighbors" and "away from public housing" are about the neighbors, and they're declined. Both lists are tables in `test/fairhousing.test.ts`, about 90 phrasings each way, so a change that makes the screen blunter or leakier fails a test. It's still pattern matching and won't catch every phrasing; the model's instructions are the first line.
 
-There's no crime data in the app. Crime statistics are a common demographic proxy, and doing that responsibly needs further consideration.
+There's no crime data in HomesCafe. Crime statistics are a common demographic proxy, and doing that responsibly needs further consideration.
 
 ## Data sources and their limits
 

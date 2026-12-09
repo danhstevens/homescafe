@@ -26,8 +26,8 @@ const TERMS = shell("Terms", `<h1>Terms of use</h1>
 <p>Don't use it to discriminate. It doesn't search by race, color, religion, national origin, sex, disability, familial status or source of income, and attempts to do so are declined.</p>`);
 
 // The MCP endpoint only speaks to MCP clients, so a person who opens the server in a browser lands here.
-const HOME = shell("A ChatGPT app for finding homes", `<h1><img src="/icon.svg" width="44" height="44" alt="" style="vertical-align:-10px;margin-right:12px">HomesCafe</h1>
-<p>A ChatGPT app that finds US homes by any criteria: price and bedrooms, but also a commute at rush hour, flood zones, a trailhead nearby, a garage, a school district. Every home comes back with a receipt per criterion: met, missed or unknown, with the evidence.</p>
+const HOME = shell("A ChatGPT plugin for finding homes", `<h1><img src="/icon.svg" width="44" height="44" alt="" style="vertical-align:-10px;margin-right:12px">HomesCafe</h1>
+<p>A ChatGPT plugin that finds US homes by any criteria: price and bedrooms, but also a commute at rush hour, flood zones, a trailhead nearby, a garage, a school district. Every home comes back with a receipt per criterion: met, missed or unknown, with the evidence.</p>
 <h2>Use it in ChatGPT</h2>
 <p>This address is a server for ChatGPT, not a website to search from. At <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a>, add a custom MCP server with this URL and no authentication:</p>
 <p><code style="background:#eef3f0;padding:6px 10px;border-radius:6px;display:inline-block">${config.publicUrl}/mcp</code></p>

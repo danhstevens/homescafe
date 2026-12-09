@@ -1,6 +1,6 @@
 # HomesCafe
 
-A ChatGPT app (MCP server + widget) that finds US homes by any criteria. The README covers the product idea, data sources and setup; this file is the working notes for changing the code.
+A ChatGPT plugin (MCP server + widget) that finds US homes by any criteria. The README covers the product idea, data sources and setup; this file is the working notes for changing the code.
 
 ## Commands
 
