@@ -4,7 +4,9 @@ import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Comparison } from "../src/compare.ts";
+import { cachePut, DAY } from "../src/cache.ts";
 import { config } from "../src/config.ts";
+import type { NamedArea } from "../src/data/geocode.ts";
 import type { HomeDetails } from "../src/details.ts";
 import { createServer, WIDGET_URI } from "../src/mcp.ts";
 import type { SearchResult } from "../src/search.ts";
@@ -23,6 +25,20 @@ const RECORDS: Record<string, object> = {
   [idOf(101)]: { id: idOf(101), features: { garage: true, garageSpaces: 2 }, owner: { names: ["Jane Doe"], mailingAddress: { formattedAddress: "PO Box 1" } } },
   [idOf(202)]: { id: idOf(202), features: { garage: false } },
 };
+
+/**
+ * A neighborhood the geocoder knows by its boundary: a square 0.01° on a side. Three homes are
+ * listed in the circle that covers it, and one of them (909) is just outside the boundary.
+ */
+const HILL = { lat: 39.73, lng: -104.98 };
+const ELM_HILL: NamedArea = {
+  name: "Elm Hill", label: "Elm Hill, Denver, CO", state: "CO", kind: "neighborhood", center: HILL,
+  rings: [[[-104.985, 39.725], [-104.975, 39.725], [-104.975, 39.735], [-104.985, 39.735], [-104.985, 39.725]]],
+};
+const onTheHill = (n: number, dLat: number) => ({ ...listing(n, 3, 500_000 + n * 100), latitude: HILL.lat + dLat, longitude: HILL.lng });
+const AROUND_HILL = [onTheHill(707, 0.001), onTheHill(808, -0.004), onTheHill(909, 0.0065)];
+/** Homes on record around it that aren't listed: one inside the boundary, one outside. */
+const RECORDED_AROUND_HILL = [onTheHill(111, 0.002), onTheHill(222, -0.0065)].map(({ price: _price, status: _status, ...r }) => r);
 
 const SEARCH = {
   area: { zipCode: "80202" },
@@ -52,6 +68,8 @@ beforeAll(async () => {
   quiet = spyOn(console, "error").mockImplementation(() => {}); // failed lookups are logged; the tests read them from the results
   rentcast = stubRentcast((url) => {
     if (down) return new Response("unavailable", { status: down });
+    if (url.pathname === "/v1/properties") return page(RECORDED_AROUND_HILL, RECORDED_AROUND_HILL.length);
+    if (url.searchParams.has("radius")) return page(AROUND_HILL, AROUND_HILL.length);
     if (url.pathname === "/v1/listings/sale") return page(LISTED, LISTED.length);
     const record = RECORDS[decodeURIComponent(url.pathname.split("/").pop()!)];
     return record ? Response.json(record) : new Response("{}", { status: 404 });
@@ -202,8 +220,41 @@ test("arguments that don't fit the schema are rejected before anything is fetche
 test("a search with no area asks for one", async () => {
   const r = await call<SearchResult>("search_homes", { area: {}, criteria: [] });
   expect(r.isError).toBe(true);
-  expect(r.text).toBe("Give an area: city and state, a ZIP code, or a point with a radius.");
+  expect(r.text).toBe("Give an area: city and state, a ZIP code, a neighborhood or named place, or a point with a radius.");
   expect(r.data).toMatchObject({ view: "results", results: [], error: r.text });
+});
+
+test("a search of a neighborhood returns the homes inside its boundary, not everything in the circle fetched around it", async () => {
+  cachePut("geocode-area", "elm hill, denver, co", ELM_HILL, DAY);
+  const before = rentcast.calls.length;
+  const r = await call<SearchResult>("search_homes", { area: { place: "Elm Hill, Denver, CO" }, market: "all", criteria: [] });
+  expect(r.isError).toBe(false);
+
+  // One circle that covers the boundary (its corners are 0.44 mi from the middle), for listings and for records.
+  expect(rentcast.paths().slice(before)).toEqual([
+    "/listings/sale?status=Active&limit=500&latitude=39.73&longitude=-104.98&radius=0.5&includeTotalCount=true&offset=0",
+    "/properties?limit=500&latitude=39.73&longitude=-104.98&radius=0.5&includeTotalCount=true&offset=0",
+  ]);
+  expect(r.data.results.map((h) => h.id).sort()).toEqual([idOf(707), idOf(808)]);
+  expect(r.data.offMarket.map((h) => h.id)).toEqual([idOf(111)]);
+  expect(r.data.totals).toMatchObject({ inArea: 2, matches: 2, offMarket: { inArea: 1, matches: 1 } });
+
+  // The user and the model are both told where that was, and the map gets the outline to draw.
+  expect(r.data.areaLabel).toBe("in Elm Hill, Denver, CO");
+  expect(r.data.area).toEqual({ rings: ELM_HILL.rings, note: "Homes inside the boundary OpenStreetMap maps for Elm Hill." });
+  expect(r.text).toStartWith("2 of 2 active for-sale listings in Elm Hill, Denver, CO are CONFIRMED on every must-have");
+  expect(r.text).toContain("Search area: Homes inside the boundary OpenStreetMap maps for Elm Hill.");
+  // The widget re-runs the search from the echoed query, so the place has to be in it as given.
+  expect(r.data.query.area).toEqual({ place: "Elm Hill, Denver, CO" });
+});
+
+test("a neighborhood the map doesn't know is an error the model can act on, and costs nothing", async () => {
+  cachePut("geocode-area", "elm hil, denver, co", null, DAY);
+  const before = rentcast.calls.length;
+  const r = await call<SearchResult>("search_homes", { area: { place: "Elm Hil, Denver, CO" }, criteria: [] });
+  expect(r.isError).toBe(true);
+  expect(r.text).toBe('Couldn\'t find "Elm Hil, Denver, CO" on the map. Check the name and include its city and state, or use a ZIP code.');
+  expect(rentcast.calls.length).toBe(before);
 });
 
 test("when the listings provider fails, the search says so; it doesn't come back empty", async () => {

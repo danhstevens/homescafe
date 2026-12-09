@@ -22,6 +22,7 @@ Bun and TypeScript throughout: `Bun.serve` for HTTP, `bun:sqlite` for the cache 
 
 - `src/mcp.ts`: tool definitions and the model instructions. The wording here is product behavior; change it deliberately.
 - `src/search.ts`: the search pipeline (fetch, check, enrich, record lookups, rank, near misses, relaxations) and the text summary the model reads.
+- `src/area.ts`: turns the area the model sent (city, ZIP, point, or a named place) into what to fetch and which homes to keep. A named place is geocoded once; a place that can't be found is a `UserError`, never a fallback to somewhere else.
 - `src/engine/`: pure logic. Ledger schema, evaluation and receipts, ordering, relaxations, price context, the fair-housing screen.
 - `src/data/`: one module per outside source. Each caches and fails to "unknown".
 - `widget/`: the ChatGPT widget. It imports types from `src/`, never runtime server code.

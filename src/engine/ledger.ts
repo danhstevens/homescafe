@@ -125,7 +125,7 @@ function methodFor(c: CheckSpec): { method?: string; note?: string } {
     case "field": return { method: "From the listing" };
     case "record": return { method: "Public property records (RentCast), looked up for the homes shown" };
     case "commute":
-      if (c.mode === "transit") return { note: "Transit times aren't available yet, so this can't be checked" };
+      if (c.mode === "transit") return { note: "Transit times aren't available, so this can't be checked; a rail station nearby is the closest stand-in" };
       return {
         method: `${c.mode === "drive" ? "Drive" : c.mode === "bike" ? "Bike" : "Walk"} time from OpenStreetMap routing (OSRM)` +
           (c.mode === "drive" && c.rushHour ? `; free-flow × ${RUSH_HOUR_FACTOR} as a rush-hour estimate, not live traffic` : c.mode === "drive" ? ", free-flow (no traffic)" : ""),
@@ -139,8 +139,10 @@ function methodFor(c: CheckSpec): { method?: string; note?: string } {
 }
 
 const TIER_BY_KIND: Partial<Record<CheckSpec["kind"], Criterion["tier"]>> = {
-  field: "listed", record: "listed", commute: "computed", near: "computed", distance: "computed", flood: "computed",
+  field: "listed", record: "listed", commute: "computed", distance: "computed", flood: "computed",
 };
+/** Measurements that can also stand in for something judged: busy roads for "quiet", a rail station for "good transit". */
+const STAND_INS = new Set<CheckSpec["kind"]>(["busyRoad", "near"]);
 
 export function normalizeLedger(input: CriterionInput[]): Criterion[] {
   const seen = new Set<string>();
@@ -155,9 +157,10 @@ export function normalizeLedger(input: CriterionInput[]): Criterion[] {
       return { ...crit, tier: "judged", mode: "preference", check: { kind: "other" }, declined: true, note: `${declined.reason}. ${declined.suggestion}` };
     }
 
-    crit.tier = TIER_BY_KIND[c.check.kind] ?? (c.check.kind === "busyRoad" ? (c.tier === "judged" ? "judged" : "computed") : c.tier);
+    crit.tier = TIER_BY_KIND[c.check.kind] ?? (STAND_INS.has(c.check.kind) ? (c.tier === "judged" ? "judged" : "computed") : c.tier);
     Object.assign(crit, methodFor(c.check));
     if (c.check.kind === "busyRoad" && crit.tier === "judged") crit.proxy ??= "Distance from busy roads";
+    if (c.check.kind === "near" && crit.tier === "judged") crit.proxy ??= `A ${PLACE_CATEGORIES[c.check.place].label} within ${c.check.withinMiles} mi`;
     if (c.check.kind === "other") {
       crit.note = c.tier === "judged"
         ? "Can't verify from data; shown so you know we heard it"

@@ -23,6 +23,7 @@ Works on a free ChatGPT account. Adding a custom server is web-only, at [chatgpt
    - *Denver, 3+ beds under $750K, under 30 min to Union Station at rush hour, not in a flood zone, near a trailhead, garage, quiet street*
    - *2-bed rentals in Austin under $2,500, a 20-minute bike ride from UT, walkable to a grocery store*
    - *Single-story homes with a pool near a park in Phoenix 85018, including ones that aren't for sale*
+   - *Condos in Capitol Hill, Denver with 2+ beds, close to light rail*
 
 Editing criteria, applying a relaxation or comparing homes in the widget doesn't need another message. If a later chat message should search again, @-mention HomesCafe again.
 
@@ -38,7 +39,7 @@ The brief's key words are *any criteria*. Real home searches mix three kinds, an
 | --- | --- | --- |
 | **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story, brick ranch, attached garage, mountain view, property tax under $4,000 | Straight from the listing, or from public property records for features listings don't carry |
 | **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap |
-| **Judged** | quiet street, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, labeled as a proxy) |
+| **Judged** | quiet street, good transit, walkable, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, "good transit" a rail station within half a mile, each labeled as a proxy) |
 
 Three rules follow from that:
 
@@ -66,6 +67,7 @@ Real buyers trade off, so HomesCafe shows two things a filter UI can't:
 
 ## Beyond the basic search
 
+- **Neighborhoods and named places.** People search "in Capitol Hill" or "near Sloan's Lake", not "in Denver". A neighborhood is searched by the boundary OpenStreetMap maps for it: HomesCafe fetches the circle that covers it and keeps only the homes inside. A park, lake or campus is searched by distance from its outline (a mile unless you say otherwise), so "within half a mile of Sloan's Lake" is measured from the shore, not from the middle of the water. Where OpenStreetMap has only a point for a neighborhood (LoDo, Wicker Park), the search is a circle around it and the result says so rather than implying exact edges. The map draws the area either way.
 - **Two commutes.** Households rarely have one anchor. "Under 30 min for me to Union Station and under 40 for my partner to Anschutz" is two commute criteria, each checked and shown on the map.
 - **Price context.** For listed homes: asking $/sqft against the median of similar listings (same ZIP and type first, widening only if there aren't enough), days on market against typical, and an earlier listing at a different price. Clearly labeled as a comparison with similar listings, not an appraisal. Outliers that look like bad data are flagged and kept out of "best value" answers.
 - **Compare.** Tick 2–4 homes, or ask "compare the first two". You get a side-by-side table: basics, price context, each of your criteria with the same receipts, public-record features, and surroundings (flood zone, nearest major road, grocery, park, school, rail station), with the best value in each row marked and an "only differences" switch.
@@ -92,11 +94,11 @@ There's no crime data in the app. Crime statistics are a common demographic prox
 | Listings (sale and long-term rental) | [RentCast](https://www.rentcast.io/api) API | No photos or descriptions. Up to 2,000 listings per area per search; when an area has more, the result says so. Listing history shows relists, not price cuts within one listing. |
 | Garage (and whether it's attached), pool, fireplace, central air, stories, style, exterior, roof, view, heating and cooling type, foundation, yearly property tax, last sale | RentCast public property records | One API request per home, so they're looked up only for homes about to be shown (up to 30 per search, cached 30 days). Counties record different things: Denver records the exterior and garage type for most homes, the style for some, and a view for none. A feature the record doesn't describe is unknown, and the receipt says so; when it is described, the receipt quotes the county's words ("Exterior: Frame / Masonry"). There is no basement field, so a basement stays "can't verify". Owner names and mailing addresses are stripped before anything is stored. |
 | Homes not for sale, value and rent estimates | RentCast property records and AVM | Estimates are labeled as estimates and never presented as an asking price. |
-| Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **Transit isn't supported yet**: a transit commute shows as "can't check" rather than a guess. |
+| Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **There are no transit times**: a transit commute shows as "can't check" rather than a guess, its receipt names the nearest rail station, and "a rail station within half a mile" is offered as a labeled stand-in (rail only; bus stops aren't covered). |
 | Flood zones | FEMA National Flood Hazard Layer | Areas outside FEMA's mapped panels are "unmapped", which is unknown, not safe. |
 | Parks, trailheads, grocery, schools, rail stations and 11 other place types | OpenStreetMap: a national extract (1.07M places, with outlines for 424K parks, campuses and other areas) | Straight-line distance. Coverage depends on what volunteers have mapped. Schools come without ratings or attendance zones. |
 | Busy roads (the "quiet street" proxy) | US Census TIGER primary and secondary roads | Distance from highways and major roads; a proxy, never presented as a noise measurement. |
-| Geocoding destinations | OpenStreetMap Nominatim | A destination that can't be found makes its criterion unknown instead of guessed. |
+| Geocoding destinations, and neighborhoods or landmarks named as the search area | OpenStreetMap Nominatim | A destination that can't be found makes its criterion unknown instead of guessed. A search area that can't be found is an error that says what to try, never a search of somewhere else. Neighborhood boundaries are what volunteers have mapped: some cities have them, some have only a point, and the result says which was used. |
 | Photos | Google Street View (when the free metadata check finds imagery) and Esri satellite | See below. |
 | Map | Esri gray canvas tiles, proxied through the server | |
 
@@ -124,19 +126,20 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 ```
 
 - **Server:** Bun + TypeScript, `@modelcontextprotocol/sdk`, zod-validated inputs. Three tools: `search_homes` (renders the widget), `get_home_details`, and `compare_homes` (renders the side-by-side view). The widget calls `search_homes` itself when you edit criteria.
-- **Widget:** Preact, bundled and inlined into one HTML resource. Talks to the host through the MCP Apps bridge, falling back to `window.openai`. Criteria ledger with must-have/nice-to-have toggles, map with price pins and the places criteria are measured from, cards with photos and receipts, sorting, near misses, relaxations, narrowings and compare.
+- **Widget:** Preact, bundled and inlined into one HTML resource. Talks to the host through the MCP Apps bridge, falling back to `window.openai`. Criteria ledger with must-have/nice-to-have toggles, map with price pins, the outline of the area searched and the places criteria are measured from, cards with photos and receipts, sorting, near misses, relaxations, narrowings and compare.
 
 | Path | What's there |
 | --- | --- |
 | `src/mcp.ts` | Tool definitions and the model instructions |
 | `src/search.ts` | Search pipeline: fetch, check, enrich, look up records, rank, near misses, relaxations |
+| `src/area.ts` | The search area: city, ZIP, point and radius, or a named place resolved to its boundary |
 | `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, ordering, relaxations, price context, fair-housing screen |
 | `src/data/` | One module per data source, each cached and failing to "unknown" |
 | `src/compare.ts`, `src/details.ts` | Compare and home-details tools |
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (143 tests; no network, no API keys, no real cache) |
+| `test/` | `bun test` suite (174 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -151,10 +154,11 @@ bun test
 
 ### Tests
 
-`bun test` runs 143 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+`bun test` runs 174 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
 
 - **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions.
 - **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.
+- **The search area:** `test/area.test.ts` covers how a named place becomes an area (boundary, distance from an outline, or a labeled circle), what happens when the geocoder doesn't know it or is down, and the one request a new place costs.
 - **What costs money:** `test/listings.test.ts` pins down when a refined search reuses listings already fetched and how many pages a new area costs, and the end-to-end test asserts the exact RentCast requests a search makes.
 
 ## What I'd build next

@@ -6,7 +6,10 @@ import type { Listing } from "../src/data/rentcast.ts";
 // A router that answers for the first two homes it's given, then stalls until released.
 const asked: LatLng[][] = [];
 let release = () => {};
+// Mocks outlive this file, so the rest of the module stays real for the tests that run after it.
+const realGeocode = { ...(await import("../src/data/geocode.ts")) };
 mock.module("../src/data/geocode.ts", () => ({
+  ...realGeocode,
   geocode: async () => ({ lat: 39.7527, lng: -105.0001, label: "Union Station" }),
 }));
 mock.module("../src/data/routing.ts", () => ({

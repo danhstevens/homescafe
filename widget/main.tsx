@@ -387,7 +387,7 @@ function Widget() {
     <div class={`wrap${busy ? " busy" : ""}`}>
       <div class="top">
         <div class="summary">
-          <strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} in {data.areaLabel} meet every must-have
+          <strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} {data.areaLabel} meet every must-have
           {data.totals.unchecked > 0 && <span class="unv-count">, plus {data.totals.unchecked.toLocaleString()} not checked yet</span>}
           {data.totals.matches - data.totals.confirmed - data.totals.unchecked > 0 && <span class="unv-count">, {(data.totals.matches - data.totals.confirmed - data.totals.unchecked).toLocaleString()} we couldn't verify</span>}
           {data.totals.unchecked > 0 && recordMust.length > 0 && <div class="coverage">{recordMust.join(" and ")} {recordMust.length > 1 ? "come" : "comes"} from public records, which we look up for the homes shown here.</div>}
@@ -396,7 +396,10 @@ function Widget() {
               onChange={() => void rerun(data.ledger, all ? "showing listed homes only" : "including homes not on the market", { market: all ? "listed" : "all" })} />
             Include homes that aren't on the market
           </label>
-          {data.source.truncated && <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>}
+          {data.area?.note && <div class="coverage">{data.area.note}</div>}
+          {data.source.truncated && (data.source.fetchedAround != null
+            ? <div class="coverage">Only {data.source.fetchedAround.toLocaleString()} of the {data.source.totalAvailable.toLocaleString()} active listings around this place could be fetched, so some homes here may be missing. A ZIP or a smaller place gives full coverage.</div>
+            : <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>)}
         </div>
         <div class="actions">
           {history.length > 0 && <button class="ghost" disabled={busy} onClick={undo}>Undo</button>}
@@ -411,7 +414,7 @@ function Widget() {
       <div class={expanded ? "split" : "stack"}>
       {pins.length > 0 && (
         <aside class="map-col">
-          <HomesMap pins={pins} anchors={data.anchors} ledger={data.ledger} intent={data.intent} theme={theme}
+          <HomesMap pins={pins} anchors={data.anchors} area={data.area} ledger={data.ledger} intent={data.intent} theme={theme}
             selected={selected?.id ?? null} hovered={hovered} tall={expanded}
             onSelect={(id) => setSelected({ id, from: "map" })} />
         </aside>
@@ -438,7 +441,9 @@ function Widget() {
           <p class="section-note">
             From public records. You can't buy or rent these today, but they fit; worth watching or approaching the owner.
             {" "}Prices are automated estimates, not asking prices; homes without one can't be checked against a budget.
-            {off?.truncated ? ` Checked ${off.count.toLocaleString()} of ${off.totalAvailable.toLocaleString()} homes on record here; narrow to a ZIP or a smaller radius to see them all.` : ""}
+            {off?.truncated ? (data.source.fetchedAround != null
+              ? ` Only part of the ${off.totalAvailable.toLocaleString()} homes on record around this place could be fetched; a ZIP or a smaller place shows them all.`
+              : ` Checked ${off.count.toLocaleString()} of ${off.totalAvailable.toLocaleString()} homes on record here; narrow to a ZIP or a smaller radius to see them all.`) : ""}
           </p>
           {data.offMarket.length > 0
             ? <Cards key={`o-${history.length}`} homes={data.offMarket} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />

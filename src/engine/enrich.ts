@@ -1,3 +1,4 @@
+import { withTimeout } from "../cache.ts";
 import type { Listing } from "../data/rentcast.ts";
 import { geocode, type Place } from "../data/geocode.ts";
 import { travelMinutes } from "../data/routing.ts";
@@ -78,7 +79,17 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
 
   switch (check.kind) {
     case "commute": {
-      if (check.mode === "transit") return; // noted in the ledger; stays unknown
+      if (check.mode === "transit") {
+        // No transit times, so the receipt stays unknown; it names the nearest station so it isn't a dead end.
+        // Kept short: a slow lookup must not make "can't be checked" read as "still checking".
+        const stations = await withTimeout(nearestPlaces(listings.map(pt), "rail_station", 5 * M_PER_MILE), 4000, "rail stations").catch(() => null);
+        if (!stations) { out.computed.delete(c.id); return; }
+        listings.forEach((l, i) => {
+          const hit = stations[i];
+          put(l, "unknown", `Transit times aren't available. ${hit ? `Nearest rail station: ${hit.name}, ${fmtMiles(hit.meters)} straight line` : "No rail station mapped within 5 mi"} (OpenStreetMap)`);
+        });
+        return;
+      }
       const dest = await geocode(check.to, focus);
       if (!dest) { out.pending.set(c.id, `Couldn't find "${check.to}" on the map`); return; }
       out.anchors.set(c.id, dest);

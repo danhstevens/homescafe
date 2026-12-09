@@ -1,6 +1,6 @@
 import L from "leaflet";
 import { useEffect, useRef } from "preact/hooks";
-import type { Anchor, HomeCard } from "../src/search.ts";
+import type { Anchor, HomeCard, SearchResult } from "../src/search.ts";
 import type { Criterion } from "../src/engine/ledger.ts";
 
 /**
@@ -34,8 +34,8 @@ function pinLabel(h: HomeCard, intent: "buy" | "rent") {
   return h.price != null ? short(h.price, intent) : "•";
 }
 
-export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hovered, onSelect, tall }: {
-  pins: Pin[]; anchors: Anchor[]; ledger: Criterion[]; intent: "buy" | "rent"; theme: "light" | "dark";
+export function HomesMap({ pins, anchors, area, ledger, intent, theme, selected, hovered, onSelect, tall }: {
+  pins: Pin[]; anchors: Anchor[]; area?: SearchResult["area"]; ledger: Criterion[]; intent: "buy" | "rent"; theme: "light" | "dark";
   selected: string | null; hovered: string | null; onSelect: (id: string) => void; tall: boolean;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -81,6 +81,18 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
     markers.current.clear();
     const pts: L.LatLng[] = [];
 
+    // The area searched, when it's a named place or a circle: the map always shows all of it.
+    if (area?.rings) {
+      const outline = L.polyline(area.rings.map((ring) => ring.map(([lng, lat]) => L.latLng(lat, lng))), { className: "map-area", interactive: false }).addTo(g);
+      pts.push(outline.getBounds().getSouthWest(), outline.getBounds().getNorthEast());
+    } else if (area?.circle) {
+      const { lat, lng, radiusMiles } = area.circle;
+      L.circle([lat, lng], { radius: radiusMiles * M_PER_MILE, className: "map-area", interactive: false }).addTo(g);
+      // A circle's bounds need a projected map; the same box by hand works before the first view is set.
+      const dLat = (radiusMiles * M_PER_MILE) / 111_320, dLng = dLat / Math.cos((lat * Math.PI) / 180);
+      pts.push(L.latLng(lat - dLat, lng - dLng), L.latLng(lat + dLat, lng + dLng));
+    }
+
     for (const a of anchors) {
       const c = ledger.find((x) => x.id === a.criterionId);
       const at = L.latLng(a.lat, a.lng);
@@ -122,7 +134,7 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
     };
     view.current.moved = false;
     view.current.fit();
-  }, [pins, anchors, ledger, intent]);
+  }, [pins, anchors, area, ledger, intent]);
 
   // Highlight without rebuilding.
   useEffect(() => {
@@ -153,6 +165,7 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
         {pins.some((p) => p.kind === "near") && <span><i class="lg lg-near" />Misses one</span>}
         {pins.some((p) => p.kind === "off") && <span><i class="lg lg-off" />Not on the market</span>}
         {anchors.length > 0 && <span><i class="lg lg-anchor">★</i>{anchors.length === 1 ? "Your destination" : "Your places"}</span>}
+        {(area?.rings || area?.circle) && <span><i class="lg lg-area" />{area.withinMiles ? `Searched ${area.withinMiles} mi around this` : "Area searched"}</span>}
       </div>
     </div>
   );

@@ -153,6 +153,10 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 :root[data-theme="dark"] .anchor-label { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 .map-radius { stroke: #1a1a1a; stroke-width: 1.5; stroke-dasharray: 5 5; fill: #1a1a1a; fill-opacity: .04; }
 :root[data-theme="dark"] .map-radius { stroke: #ddd; fill: #fff; }
+.map-area { stroke: #2563eb; stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; fill: #2563eb; fill-opacity: .03; }
+:root[data-theme="dark"] .map-area { stroke: #7aa7ff; fill: #7aa7ff; }
+.lg-area { background: none; border: 2px dotted #2563eb; border-radius: 50%; box-sizing: border-box; }
+:root[data-theme="dark"] .lg-area { border-color: #7aa7ff; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
 .map-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; font-style: normal; }

@@ -6,7 +6,7 @@ description: How to run a home search with HomesCafe: turn what the user says in
 # Searching for homes with HomesCafe
 
 ## Before the first search
-- You need an area: a city and state, a ZIP code, or a point and radius. If the user hasn't given one, ask for it in one short question. Don't guess.
+- You need an area: a city and state, a ZIP code, a neighborhood or landmark ("Capitol Hill, Denver, CO", passed as `place`), or a point and radius. When the user names a neighborhood, search it, not the whole city. If the user hasn't given one, ask for it in one short question. Don't guess.
 - Work out whether they're buying or renting. If they don't say, assume buying, and say so in your reply.
 - Don't ask about criteria they didn't mention. Search first; the results show them what to tighten or loosen.
 

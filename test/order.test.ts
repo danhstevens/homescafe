@@ -72,13 +72,13 @@ test("a sorted search lists results in that order and tells the model so", () =>
   const homes = [home("a", { price: 520_000 }), home("b", { price: 410_000 }), home("c", { price: 590_000 })];
   // By fit, c leads (it's the only one near a park); by price, b does.
   const rows = evaluate(homes, ledger, "buy", { computed: computed({ a: 10, b: 10, c: 10 }, { a: 3, b: 3, c: 0.3 }) });
-  expect(buildResult(rows, ledger, "buy", "Denver, CO", source).results.map((h) => h.id)).toEqual(["c", "a", "b"]);
+  expect(buildResult(rows, ledger, "buy", "in Denver, CO", source).results.map((h) => h.id)).toEqual(["c", "a", "b"]);
 
-  const r = buildResult(rows, ledger, "buy", "Denver, CO", source, new Set(), undefined, { sort: "price_low" });
+  const r = buildResult(rows, ledger, "buy", "in Denver, CO", source, new Set(), undefined, { sort: "price_low" });
   expect(r.results.map((h) => h.id)).toEqual(["b", "a", "c"]);
   expect(r.sort).toEqual({ sort: "price_low", label: "price, lowest first" });
   expect(summarize(r)).toContain("Top 3 matches sorted by price, lowest first");
-  expect(summarize(buildResult(rows, ledger, "buy", "Denver, CO", source))).toContain("Top 3 matches by fit");
+  expect(summarize(buildResult(rows, ledger, "buy", "in Denver, CO", source))).toContain("Top 3 matches by fit");
 });
 
 test("homes that aren't listed sort by their estimate, and ones without an estimate come last", () => {
@@ -90,7 +90,7 @@ test("homes that aren't listed sort by their estimate, and ones without an estim
   const homes = [off("o1", 580_000), off("o2"), off("o3", 450_000)];
   const noBudget = ledger.slice(1);
   const rows = evaluate(homes, noBudget, "buy", { computed: computed({ o1: 10, o2: 10, o3: 10 }) });
-  const r = buildResult(rows, noBudget, "buy", "Denver, CO", { ...source, offMarket: { count: 3, totalAvailable: 3, truncated: false } }, new Set(), undefined, { sort: "price_low" });
+  const r = buildResult(rows, noBudget, "buy", "in Denver, CO", { ...source, offMarket: { count: 3, totalAvailable: 3, truncated: false } }, new Set(), undefined, { sort: "price_low" });
   expect(r.offMarket.map((h) => h.id)).toEqual(["o3", "o1", "o2"]);
 });
 
@@ -103,7 +103,7 @@ function search(fit: number, over: number) {
   // Every third home is near a park.
   const parks = Object.fromEntries(homes.map((h, i) => [h.id, i % 3 === 0 ? 0.4 : 2.5]));
   const rows = evaluate(homes, ledger, "buy", { computed: computed(Object.fromEntries(homes.map((h) => [h.id, 15])), parks) });
-  return buildResult(rows, ledger, "buy", "Denver, CO", source);
+  return buildResult(rows, ledger, "buy", "in Denver, CO", source);
 }
 
 test("with a short list, relaxations show what would open it up", () => {
@@ -131,7 +131,7 @@ test("scarce means few places to look at: many units in one building is still a 
   const over = home("x", { price: 640_000 });
   const homes = [...units, over];
   const rows = evaluate(homes, ledger, "buy", { computed: computed(Object.fromEntries(homes.map((h) => [h.id, 15]))) });
-  const r = buildResult(rows, ledger, "buy", "Denver, CO", source);
+  const r = buildResult(rows, ledger, "buy", "in Denver, CO", source);
   expect(r.totals.matches).toBe(20);
   expect(r.results.length).toBe(1);
   expect(r.relaxations.length).toBeGreaterThan(0);

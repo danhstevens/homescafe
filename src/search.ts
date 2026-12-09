@@ -2,7 +2,8 @@ import { z } from "zod";
 import { config } from "./config.ts";
 import { cacheGet, cachePut, DAY, mapLimit } from "./cache.ts";
 import { rememberHome, rememberSeen } from "./details.ts";
-import { getListings, RentCastError, type Area, type Estimate, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
+import { AreaInput, resolveArea, UserError, type AreaShape } from "./area.ts";
+import { getListings, RentCastError, type Estimate, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
 import { getRecord } from "./data/records.ts";
 import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
@@ -15,21 +16,12 @@ import { enrich, needsEnrichment } from "./engine/enrich.ts";
 import { gapRatio, gapText, narrowings, relaxations, type Narrowing, type NearMiss, type Relaxation } from "./engine/relax.ts";
 import { plausibleSize, priceContexts, priceContextText, type PriceContext } from "./engine/pricing.ts";
 
-export const AreaInput = z.object({
-  city: z.string().max(60).optional(),
-  state: z.string().length(2).optional().describe("2-letter state code"),
-  zipCode: z.string().regex(/^\d{5}$/).optional(),
-  latitude: z.number().min(18).max(72).optional(),
-  longitude: z.number().min(-180).max(-60).optional(),
-  radiusMiles: z.number().min(0.5).max(50).optional(),
-}).describe("One of: city + state, zipCode, or latitude + longitude + radiusMiles. US only.");
-
 export const SearchInput = {
   area: AreaInput,
   intent: z.enum(["buy", "rent"]).default("buy"),
   criteria: z.array(CriterionInput).max(25).default([]),
   market: z.enum(["listed", "all"]).default("listed")
-    .describe('"listed" = homes currently for sale/rent. "all" = also homes not on the market (public records), for "doesn\'t have to be for sale", "off-market", "every home that fits". Areas hold thousands of homes on record and each search sees up to 1,000, so prefer a ZIP or a 1-3 mile radius.'),
+    .describe('"listed" = homes currently for sale/rent. "all" = also homes not on the market (public records), for "doesn\'t have to be for sale", "off-market", "every home that fits". Areas hold thousands of homes on record and each search sees up to 1,000, so prefer a ZIP, a neighborhood or a 1-3 mile radius.'),
   sort: z.enum(SORTS).default("fit")
     .describe('Order of the list. "fit" (default) ranks by how well each home meets the nice-to-haves. Use another only when the user asks for an order: "cheapest first" = price_low, price_high, newest (latest listed), largest (square footage), closest (shortest commute or distance for one of the criteria). Homes confirmed on every must-have always come first.'),
   sortCriterion: z.string().max(40).optional()
@@ -38,24 +30,7 @@ export const SearchInput = {
 const SearchInputObject = z.object(SearchInput);
 export type SearchArgs = z.infer<typeof SearchInputObject>;
 
-export function toArea(a: z.infer<typeof AreaInput>): Area {
-  if (a.latitude != null && a.longitude != null) {
-    return { kind: "radius", latitude: a.latitude, longitude: a.longitude, radiusMiles: a.radiusMiles ?? 5 };
-  }
-  if (a.zipCode) return { kind: "zip", zipCode: a.zipCode };
-  if (a.city && a.state) return { kind: "city", city: a.city.trim(), state: a.state.toUpperCase() };
-  throw new UserError("Give an area: city and state, a ZIP code, or a point with a radius.");
-}
-
-export class UserError extends Error {}
-
-function areaLabel(a: Area): string {
-  switch (a.kind) {
-    case "city": return `${a.city}, ${a.state}`;
-    case "zip": return `ZIP ${a.zipCode}`;
-    case "radius": return `${a.radiusMiles} mi around ${a.latitude.toFixed(3)}, ${a.longitude.toFixed(3)}`;
-  }
-}
+export { UserError };
 
 /**
  * RentCast prefilters from the hard filters. `need` is exactly what the user
@@ -141,7 +116,10 @@ export type SearchResult = {
   /** Echo of the inputs, so the widget can re-run the search with edits. */
   query: { area: z.infer<typeof AreaInput>; intent: Intent; criteria: CriterionInput[]; market?: "listed" | "all"; sort?: Sort; sortCriterion?: string };
   intent: Intent;
+  /** Where, as it reads after a count: "in Denver, CO", "within 1 mi of Sloan's Lake, Denver, CO". */
   areaLabel: string;
+  /** Set when the area is a named place or a circle: its outline for the map, and how it was drawn. */
+  area?: AreaShape & { note?: string };
   ledger: Criterion[];
   /** matches = no hard filter missed; confirmed = every hard filter verified as met. */
   totals: {
@@ -166,6 +144,8 @@ export type SearchResult = {
   extremes: Extreme[];
   source: {
     listingsFetchedAt: number; truncated: boolean; totalAvailable: number;
+    /** Named places: listings fetched from the circle around the place, before keeping those inside it. */
+    fetchedAround?: number;
     /** market "all": homes from public records that aren't listed. */
     offMarket?: { count: number; totalAvailable: number; truncated: boolean };
   };
@@ -254,12 +234,18 @@ function shownRows(evaluated: Evaluated[], ledger: Criterion[], by: Order): Eval
 }
 
 export async function runSearch(args: SearchArgs): Promise<SearchResult> {
-  const area = toArea(args.area);
+  const where = await resolveArea(args.area);
+  const area = where.fetch;
+  // A named place is fetched as the circle that covers it, then cut to the place itself.
+  const inPlace = <T extends { latitude?: number; longitude?: number }>(rows: T[]) =>
+    where.keep ? rows.filter((r) => where.keep!({ lat: r.latitude!, lng: r.longitude! })) : rows;
   const ledger = normalizeLedger(args.criteria);
   const by = resolveOrder(args.sort, args.sortCriterion, ledger);
   const { need, want } = prefilterFor(ledger);
-  const { listings, fetchedAt, truncated, totalAvailable, pre } = await getListings(args.intent, area, need, want);
-  const source: SearchResult["source"] = { listingsFetchedAt: fetchedAt, truncated, totalAvailable };
+  const fetched = await getListings(args.intent, area, need, want);
+  const { fetchedAt, truncated, totalAvailable, pre } = fetched;
+  const listings = inPlace(fetched.listings);
+  const source: SearchResult["source"] = { listingsFetchedAt: fetchedAt, truncated, totalAvailable, ...(where.keep ? { fetchedAround: fetched.listings.length } : {}) };
   const query = { area: args.area, intent: args.intent, criteria: args.criteria, market: args.market, sort: by.sort, sortCriterion: by.criterionId };
   const ctx: Context = { records: new Map() };
   const anchors: Anchor[] = [];
@@ -270,7 +256,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   if (args.market === "all") {
     const props = await getProperties(area, want);
     const listed = new Set(listings.map((l) => l.id));
-    for (const rec of props.records) {
+    for (const rec of inPlace(props.records)) {
       ctx.records!.set(rec.id, rec);
       if (!listed.has(rec.id)) offMarket.push(recordToHome(rec));
     }
@@ -312,8 +298,9 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
       (l) => !!l.offMarket && l.estimate === undefined, async (l) => { l.estimate = (await getEstimate(l, args.intent)) ?? undefined; });
   }
 
-  const result = buildResult(evaluated, ledger, args.intent, areaLabel(area), source, narrowedBy(ledger, pre), query, by);
+  const result = buildResult(evaluated, ledger, args.intent, where.label, source, narrowedBy(ledger, pre), query, by);
   result.anchors = anchors;
+  if (where.shape) result.area = { ...where.shape, ...(where.note ? { note: where.note } : {}) };
 
   // Remember what's on screen (its listing, record, receipts and price context) so
   // get_home_details and compare_homes cost nothing for it and show the same evidence.
@@ -460,10 +447,11 @@ export function summarize(r: SearchResult): string {
   const t = r.totals;
   const unv = t.matches - t.confirmed - t.unchecked;
   const recordMust = r.ledger.filter((c) => isActive(c) && c.mode === "filter" && c.check.kind === "record").map((c) => c.label);
-  lines.push(`${t.confirmed} of ${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} in ${r.areaLabel} are CONFIRMED on every must-have (lead with this number).`
+  lines.push(`${t.confirmed} of ${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} ${r.areaLabel} are CONFIRMED on every must-have (lead with this number).`
     + (t.unchecked ? ` ${t.unchecked} more haven't been checked yet${recordMust.length ? ` (${recordMust.join(", ")} come from public records, looked up one home at a time for the homes shown)` : ""}; they are not matches, so don't call them that.` : "")
     + (unv ? ` ${unv} more pass what's known but have a must-have we couldn't verify (unknown is not a pass; say so).` : "")
     + ` ${t.nearMisses} homes miss exactly one must-have.`);
+  if (r.area?.note) lines.push(`Search area: ${r.area.note}${r.area.circle ? " Say so; the user can ask for a different distance." : ""}`);
   const ot = r.totals.offMarket;
   if (ot) lines.push(`Also ${ot.matches} of ${ot.inArea} homes NOT ON THE MARKET (public records) miss no hard filter, ${ot.confirmed} confirmed on every one; see the not-on-the-market list below.`);
   lines.push("Criteria ledger as interpreted (tier/mode | how it's checked):");
@@ -512,8 +500,12 @@ export function summarize(r: SearchResult): string {
     }
   }
 
-  if (off?.truncated) lines.push(`Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
-  if (r.source.truncated) lines.push(`Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
+  if (off?.truncated) lines.push(r.source.fetchedAround != null
+    ? `Coverage: only part of the ${off.totalAvailable} homes on record around this place could be fetched, so some homes in it may be missing. Use a ZIP or a smaller place to see every home.`
+    : `Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
+  if (r.source.truncated) lines.push(r.source.fetchedAround != null
+    ? `Coverage: only ${r.source.fetchedAround} of the ${r.source.totalAvailable} active listings around this place could be fetched, so some homes in it may be missing. Use a ZIP or a smaller place for full coverage.`
+    : `Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
   lines.push(`REPLY STYLE: the user already sees the HomesCafe widget with every home on a map, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts and price context), ${r.relaxations.length ? "the most useful trade-off with its count" : r.narrowings.length ? "the most useful way to narrow the list, with its count" : "one way to narrow or reorder the list if it's long"}, and anything declined or not yet verified. Price context compares asking $/sqft with other listings in this search; it is not an appraisal, so don't call a home underpriced or a deal, say 'below the median $/sqft for similar listings here'. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.`);
   return lines.join("\n");
 }
