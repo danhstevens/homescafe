@@ -1,6 +1,6 @@
 # HomesCafe
 
-A ChatGPT app that finds US homes by any criteri.
+A ChatGPT app that finds US homes by any criteria.
 
 > "3+ beds under $750K in Denver, under 30 minutes to Union Station at rush hour, not in a flood zone, near a trailhead, with a garage, on a quiet street."
 
