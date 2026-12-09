@@ -1,6 +1,5 @@
-import { PLACE_CATEGORIES } from "../data/places.ts";
 import { compare, money, type Evaluated, type Receipt } from "./evaluate.ts";
-import { isActive, type CheckSpec, type Criterion } from "./ledger.ts";
+import { isActive, nearWhat, type CheckSpec, type Criterion } from "./ledger.ts";
 
 /**
  * "What would open this up": for each hard filter, how many more homes would
@@ -70,7 +69,7 @@ function stepFor(c: Criterion, intent: "buy" | "rent"): Step | null {
     }
     case "near": {
       const n = Math.round(k.withinMiles * 2 * 10) / 10;
-      return { check: { ...k, withinMiles: n }, label: `${PLACE_CATEGORIES[k.place].label[0]!.toUpperCase()}${PLACE_CATEGORIES[k.place].label.slice(1)} within ${n} mi`, passes: (x) => x <= n };
+      return { check: { ...k, withinMiles: n }, label: `${nearWhat(k)[0]!.toUpperCase()}${nearWhat(k).slice(1)} within ${n} mi`, passes: (x) => x <= n };
     }
     case "distance": {
       const n = Math.round(k.withinMiles * 1.5 * 10) / 10;

@@ -54,6 +54,18 @@ test("a demographic ask hidden in the description of an uncheckable criterion is
   expect(c!.declined).toBe(true);
 });
 
+test("a chain's name is read by the screen too: a brand is a place, the neighbors aren't a brand", () => {
+  const [chain, hidden] = normalizeLedger([
+    { label: "Near a Trader Joe's", tier: "computed", mode: "filter", check: { kind: "near", place: "grocery", withinMiles: 1, name: "Trader Joe's" } },
+    { label: "Close to our kind of place", tier: "computed", mode: "filter", check: { kind: "near", place: "place_of_worship", withinMiles: 1, name: "Hispanic neighborhood" } },
+  ]);
+  expect(chain!.declined).toBeUndefined();
+  expect(chain!.method).toBe('Nearest mapped grocery store named "Trader Joe\'s", straight-line (OpenStreetMap)');
+  expect(hidden).toMatchObject({ declined: true, mode: "preference", check: { kind: "other" } });
+  // The second opinion reads the name along with the label.
+  expect(secondOpinionTexts([chain!]).get(chain!.id)).toBe("Near a Trader Joe's: Trader Joe's");
+});
+
 describe("the model's second opinion", () => {
   const MODEL = "jev-1.14.0";
   const ledger = () => normalizeLedger([

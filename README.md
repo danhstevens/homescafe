@@ -41,7 +41,7 @@ The brief's key words are *any criteria*. Real home searches mix three kinds, an
 | Tier | Examples | How HomesCafe checks it |
 | --- | --- | --- |
 | **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story, brick ranch, attached garage, mountain view, property tax under $4,000 | Straight from the listing, or from public property records for features listings don't carry |
-| **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead, in the Cherry Creek school district | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap, Census Bureau boundaries |
+| **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead, within a mile of a Trader Joe's, in the Cherry Creek school district | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap, Census Bureau boundaries |
 | **Judged** | quiet street, good transit, walkable, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, "good transit" a rail station within half a mile, each labeled as a proxy) |
 
 Three rules follow from that:
@@ -71,6 +71,7 @@ Real buyers trade off, so HomesCafe shows two things a filter UI can't:
 ## Beyond the basic search
 
 - **Neighborhoods and named places.** People search "in Capitol Hill" or "near Sloan's Lake", not "in Denver". A neighborhood is searched by the boundary OpenStreetMap maps for it: HomesCafe fetches the circle that covers it and keeps only the homes inside. A park, lake or campus is searched by distance from its outline (a mile unless you say otherwise), so "within half a mile of Sloan's Lake" is measured from the shore, not from the middle of the water. Where OpenStreetMap has only a point for a neighborhood (LoDo, Wicker Park), the search is a circle around it and the result says so rather than implying exact edges. The map draws the area either way.
+- **Chains by name.** "Within a mile of a Trader Joe's" or "walkable to a Starbucks" counts any branch of that chain, and the receipt names the one it found. It works for chains of the place types HomesCafe already maps (grocery stores, coffee shops, pharmacies, gyms and the rest), and the criterion says which mapped names it counted. A chain that isn't mapped anywhere near the homes (a typo, or one OpenStreetMap files as another kind of place, like Costco) is "can't be checked", not a miss for every home.
 - **School districts.** "In the Cherry Creek school district" is checked against the Census Bureau's district boundaries. Name a district on its own and the search covers its boundary, drawn on the map; name it along with a city or ZIP and it becomes a criterion, with a receipt saying which district each home is in. Where a state splits elementary and high school districts, a home is in one of each and either counts. A name that matches several districts gets a question back instead of a guess. This is the district serving the address: it isn't a school's attendance zone, and HomesCafe doesn't rate districts or schools.
 - **Two commutes.** Households rarely have one anchor. "Under 30 min for me to Union Station and under 40 for my partner to Anschutz" is two commute criteria, each checked and shown on the map.
 - **Price context.** For listed homes: asking $/sqft against the median of similar listings (same ZIP and type first, widening only if there aren't enough), days on market against typical, and an earlier listing at a different price. Clearly labeled as a comparison with similar listings, not an appraisal. Outliers that look like bad data are flagged and kept out of "best value" answers.
@@ -102,7 +103,7 @@ There's no crime data in HomesCafe. Crime statistics are a common demographic pr
 | Homes not for sale, value and rent estimates | RentCast property records and AVM | Estimates are labeled as estimates and never presented as an asking price. |
 | Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **There are no transit times**: a transit commute shows as "can't check" rather than a guess, its receipt names the nearest rail station, and "a rail station within half a mile" is offered as a labeled stand-in (rail only; bus stops aren't covered). |
 | Flood zones | FEMA National Flood Hazard Layer | Areas outside FEMA's mapped panels are "unmapped", which is unknown, not safe. |
-| Parks, trailheads, grocery, schools, rail stations and 11 other place types | OpenStreetMap: a national extract (1.07M places, with outlines for 424K parks, campuses and other areas) | Straight-line distance. Coverage depends on what volunteers have mapped. Schools come without ratings or attendance zones. |
+| Parks, trailheads, grocery, schools, rail stations and 11 other place types | OpenStreetMap: a national extract (1.07M places, with outlines for 424K parks, campuses and other areas) | Straight-line distance. Coverage depends on what volunteers have mapped. A chain is matched by the name on the map, within these place types only: warehouse clubs, department stores and restaurants aren't in the extract. Schools come without ratings or attendance zones. |
 | School districts | US Census Bureau TIGERweb: unified, elementary and secondary district boundaries | The district serving an address, not which school a child would attend, and no ratings. An address inside no mapped district is unknown. District names are the official ones (Denver Public Schools is "Denver County School District 1"), so a name is matched on its distinguishing words and the result says which district it was read as. |
 | Busy roads (the "quiet street" proxy) | US Census TIGER primary and secondary roads | Distance from highways and major roads; a proxy, never presented as a noise measurement. |
 | Geocoding destinations, and neighborhoods or landmarks named as the search area | OpenStreetMap Nominatim | A destination that can't be found makes its criterion unknown instead of guessed. A search area that can't be found is an error that says what to try, never a search of somewhere else. Neighborhood boundaries are what volunteers have mapped: some cities have them, some have only a point, and the result says which was used. |
@@ -147,7 +148,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter, icon rendering |
 | `plugin/` | Plugin manifest, icons (SVG sources; `scripts/icons.ts` renders the PNG and ICO) and onboarding skill |
-| `test/` | `bun test` suite (326 tests; no network, no API keys, no real cache) |
+| `test/` | `bun test` suite (353 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -162,7 +163,7 @@ bun test
 
 ### Tests
 
-`bun test` runs 326 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+`bun test` runs 353 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
 
 - **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions. The receipts and the loosening steps are table tests: one row per kind of criterion, with the exact words the user reads.
 - **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.
@@ -176,6 +177,7 @@ bun test
 
 - **Transit and real traffic.** GTFS-based transit times (OpenTripPlanner) and a traffic-aware router for rush hour, replacing the free-flow estimate.
 - **Licensed listing data.** MLS photos and descriptions, which would also make judged criteria like "good light" partly checkable.
+- **More kinds of places.** Warehouse clubs, department stores, hardware stores and restaurants in the places extract, so "near a Costco" or "near a Chipotle" can be checked the way "near a Trader Joe's" is.
 - **Schools.** School attendance zones and ratings. District boundaries are checked today; which school a home is zoned for, and how good it is, are not, so "good schools" is still a judged criterion.
 - **Saved searches and "what changed".** New listings and price drops since you last looked, which is when a search turns into a habit.
 - **Real noise data.** The Bureau of Transportation Statistics' national transportation noise map would replace the busy-road proxy.

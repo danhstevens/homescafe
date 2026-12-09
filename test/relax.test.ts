@@ -129,6 +129,7 @@ const STEPS: [what: string, check: CheckSpec, has: number, step: string, becomes
   ["a bike ride", { kind: "commute", to: "Work", maxMinutes: 20, mode: "bike", rushHour: false }, 20.3, "Up to 30 min by bike", { maxMinutes: 30 }, "1 min over"],
   ["a walk", { kind: "commute", to: "Work", maxMinutes: 10, mode: "walk", rushHour: false }, 14, "Up to 20 min walk", { maxMinutes: 20 }, "4 min over"],
   ["near a kind of place", { kind: "near", place: "grocery", withinMiles: 0.5 }, 0.8, "Grocery store within 1 mi", { withinMiles: 1 }, "0.3 mi farther"],
+  ["near a chain", { kind: "near", place: "grocery", withinMiles: 1, name: "Trader Joe's" }, 1.4, "Trader Joe's within 2 mi", { withinMiles: 2 }, "0.4 mi farther"],
   ["near a named place", { kind: "distance", to: "Wash Park, Denver, CO", withinMiles: 2 }, 2.6, "Within 3 mi of Wash Park", { withinMiles: 3 }, "0.6 mi farther"],
   ["away from busy roads", { kind: "busyRoad", minFeet: 500 }, 310, "At least 250 ft from busy roads", { minFeet: 250 }, "190 ft closer to a busy road"],
   ["garage spaces", { kind: "record", feature: "garageSpaces", op: ">=", value: 3 }, 2, "2+ car garage", { value: 2 }, undefined],

@@ -4,10 +4,10 @@ import { geocode, type Place } from "../data/geocode.ts";
 import { travelMinutes } from "../data/routing.ts";
 import { floodStatus } from "../data/flood.ts";
 import { nearestBusyRoad } from "../data/roads.ts";
-import { nearestPlaces, PLACE_CATEGORIES } from "../data/places.ts";
+import { nearestPlaces, PLACE_CATEGORIES, placesAreLocal } from "../data/places.ts";
 import { describeDistricts, districtsAt, matchDistricts, type District } from "../data/districts.ts";
 import { fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
-import { commuteMethod, isActive, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
+import { commuteMethod, isActive, nearMethod, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
 import type { ComputedReceipts, Receipt } from "./evaluate.ts";
 
 /**
@@ -32,6 +32,8 @@ const SOURCE: Record<string, string> = {
 
 /** Search radius for a "near" check: wide enough to price a 2x relaxation. */
 export const nearSearchMiles = (withinMiles: number) => Math.min(25, Math.max(withinMiles * 2.5, withinMiles + 1));
+/** How far a chain is looked for before saying it isn't mapped around here. */
+export const CHAIN_SEARCH_MILES = 25;
 /** Commute relaxation step, so routing covers it. */
 export const COMMUTE_STEP = 10;
 
@@ -110,12 +112,31 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
       break;
     }
     case "near": {
-      const searchMi = nearSearchMiles(check.withinMiles);
+      let searchMi = nearSearchMiles(check.withinMiles);
       const label = PLACE_CATEGORIES[check.place].label;
-      const res = await nearestPlaces(listings.map(pt), check.place, searchMi * M_PER_MILE);
+      const what = check.name ? `${label} named "${check.name}"` : label;
+      const points = listings.map(pt);
+      let res = await nearestPlaces(points, check.place, searchMi * M_PER_MILE, check.name);
+      if (check.name && !res.some(Boolean)) {
+        // No branch near any home. Before failing them all, find out whether the name is mapped
+        // around here at all: a typo, or a chain OpenStreetMap files under another kind of place,
+        // is something we can't check, not something every home misses. The wide look is free
+        // from the national extract; without it, it would be dozens of Overpass requests.
+        if (searchMi < CHAIN_SEARCH_MILES && placesAreLocal(points, CHAIN_SEARCH_MILES * M_PER_MILE)) {
+          searchMi = CHAIN_SEARCH_MILES;
+          res = await nearestPlaces(points, check.place, searchMi * M_PER_MILE, check.name);
+        }
+        if (!res.some(Boolean)) {
+          const none = `No ${what} is mapped within ${fmtMiles(searchMi * M_PER_MILE)} of these homes (OpenStreetMap)`;
+          out.methods.set(c.id, `${none}, so this can't be checked. It may be spelled differently, or mapped as another kind of place`);
+          for (const l of listings) put(l, "unknown", `${none}, so this can't be checked`);
+          break;
+        }
+      }
+      if (check.name) out.methods.set(c.id, nearMethod(check, [...new Set(res.flatMap((hit) => (hit ? [hit.name] : [])))].sort().slice(0, 4)));
       listings.forEach((l, i) => {
         const hit = res[i];
-        if (!hit) return put(l, "missed", `No ${label} mapped within ${fmtMiles(searchMi * M_PER_MILE)} (OpenStreetMap)`);
+        if (!hit) return put(l, "missed", `No ${what} mapped within ${fmtMiles(searchMi * M_PER_MILE)} (OpenStreetMap)`);
         const mi = hit.meters / M_PER_MILE;
         put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${hit.meters < 1 ? "inside its mapped outline" : `${fmtMiles(hit.meters)} straight line`} (OpenStreetMap)`, mi);
       });

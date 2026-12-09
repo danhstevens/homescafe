@@ -168,6 +168,36 @@ function loadTile(cat: PlaceCategory, key: string, b: BBox): Promise<Item[]> {
 
 export type NearestPlace = { name: string; meters: number } | null;
 
+// --- Names ----------------------------------------------------------------
+
+/** A name reduced to its words: case, accents, apostrophes and punctuation don't count ("Trader Joe's" is "trader joes"). */
+const nameWords = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/&/g, " and ").replace(/['’.]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Whether a mapped place carries the name the user said. The said name has to appear as whole
+ * words ("Whole Foods" is "Whole Foods Market"; "Target" isn't "Targeted Fitness"), or be the
+ * mapped name's first words run together ("HEB" is "H-E-B Grocery"). A place mapped without a
+ * name never matches.
+ */
+export function nameMatches(said: string, mapped: string): boolean {
+  const want = nameWords(said), have = nameWords(mapped);
+  if (!want || !have) return false;
+  if (` ${have} `.includes(` ${want} `)) return true;
+  const joined = want.replaceAll(" ", "");
+  let lead = "";
+  for (const word of have.split(" ")) {
+    lead += word;
+    if (lead === joined) return true;
+    if (lead.length >= joined.length) break;
+  }
+  return false;
+}
+
+/** True when the national extract answers for these points out to `maxMeters`, so a wide search costs no requests. */
+export function placesAreLocal(points: LatLng[], maxMeters: number): boolean {
+  const bb = bboxOf(points);
+  return !!bb && localCovers(expand(bb, maxMeters));
+}
 
 /** Meters from p to a place: its outline when stored, else its bounding box (exact for points). */
 export function distanceToItem(p: LatLng, it: Item): number {
@@ -178,21 +208,25 @@ export function distanceToItem(p: LatLng, it: Item): number {
 /**
  * Nearest mapped place of a category to each point, straight-line, searching up to
  * `maxMeters`. Areas like parks are measured to their outline from the local extract;
- * the Overpass fallback only has bounding boxes.
+ * the Overpass fallback only has bounding boxes. With `name`, only places carrying that
+ * name count (a chain's branches: any Trader Joe's), which is the same area data, filtered.
  */
-export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMeters: number): Promise<NearestPlace[]> {
+export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMeters: number, name?: string): Promise<NearestPlace[]> {
   const bb = bboxOf(points);
   if (!bb) return [];
   const area = expand(bb, maxMeters);
   const tiles = localCovers(area) ? [localItems(cat, area)] : await Promise.all(tilesFor(area, TILE).map((t) => loadTile(cat, t.key, t.bbox)));
+  const items = name ? tiles.flat().filter((it) => nameMatches(name, it.name)) : tiles.flat();
   const cell = 0.02;
   const index = new GridIndex<Item>(cell);
-  for (const it of tiles.flat()) index.add(it.bbox, it);
+  // A chain has a handful of branches in a metro: testing each beats walking the grid's cells.
+  const few = items.length <= 64;
+  if (!few) for (const it of items) index.add(it.bbox, it);
   const rings = Math.ceil(maxMeters / 2000) + 1;
   const label = PLACE_CATEGORIES[cat].label;
   return points.map((p) => {
     let best: NearestPlace = null;
-    for (const it of index.near(p, rings)) {
+    for (const it of few ? items : index.near(p, rings)) {
       // The box is never farther than the outline, so it rules out most candidates cheaply.
       if (distanceToBBox(p, it.bbox) > Math.min(maxMeters, best?.meters ?? Infinity)) continue;
       const d = distanceToItem(p, it);

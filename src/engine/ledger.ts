@@ -63,7 +63,12 @@ const NearCheck = z.object({
   kind: z.literal("near"),
   place: z.enum(PLACE_KEYS),
   withinMiles: z.number().min(0.05).max(25),
+  name: z.string().trim().min(2).max(60).optional()
+    .describe("A chain or brand of this place type, when the user named one: any branch counts. The short name people say: \"Trader Joe's\", \"Whole Foods\", \"Starbucks\", \"CVS\""),
 });
+
+/** What a near check looks for, in words: the chain when one is named, else the kind of place. */
+export const nearWhat = (c: CheckOf<"near">) => c.name ?? PLACE_CATEGORIES[c.place].label;
 
 const DistanceCheck = z.object({
   kind: z.literal("distance"),
@@ -131,6 +136,13 @@ export function commuteMethod(c: CheckOf<"commute">, to?: string): string {
     (c.mode === "drive" && c.rushHour ? `; free-flow × ${RUSH_HOUR_FACTOR} as a rush-hour estimate, not live traffic` : c.mode === "drive" ? ", free-flow (no traffic)" : "");
 }
 
+/** How a near check is measured, in words; `counting` is the mapped names a chain's name was read as. */
+export function nearMethod(c: CheckOf<"near">, counting?: string[]): string {
+  const label = PLACE_CATEGORIES[c.place].label;
+  if (!c.name) return `Nearest mapped ${label}, straight-line (OpenStreetMap)`;
+  return `Nearest mapped ${label} named "${c.name}"${counting?.length ? `, counting ${counting.join("; ")}` : ""}, straight-line (OpenStreetMap)`;
+}
+
 function methodFor(c: CheckSpec): { method?: string; note?: string } {
   switch (c.kind) {
     case "field": return { method: "From the listing" };
@@ -138,7 +150,7 @@ function methodFor(c: CheckSpec): { method?: string; note?: string } {
     case "commute":
       if (c.mode === "transit") return { note: "Transit times aren't available, so this can't be checked; a rail station nearby is the closest stand-in" };
       return { method: commuteMethod(c) };
-    case "near": return { method: `Nearest mapped ${PLACE_CATEGORIES[c.place].label}, straight-line (OpenStreetMap)` };
+    case "near": return { method: nearMethod(c) };
     case "distance": return { method: `Straight-line distance to ${c.to} (geocoded with OpenStreetMap)` };
     case "flood": return { method: "FEMA National Flood Hazard Layer" };
     case "busyRoad": return { method: "Distance to highways and major roads (Census TIGER); a proxy, not a noise measurement" };
@@ -153,6 +165,9 @@ const TIER_BY_KIND: Partial<Record<CheckSpec["kind"], Criterion["tier"]>> = {
 /** Measurements that can also stand in for something judged: busy roads for "quiet", a rail station for "good transit". */
 const STAND_INS = new Set<CheckSpec["kind"]>(["busyRoad", "near"]);
 
+/** The free text a check carries besides its label, which the fair-housing screen reads too. */
+const ownWords = (c: CheckSpec) => (c.kind === "other" ? c.description : c.kind === "near" ? c.name : undefined);
+
 export function normalizeLedger(input: CriterionInput[]): Criterion[] {
   const seen = new Set<string>();
   return input.map((c, i) => {
@@ -161,13 +176,13 @@ export function normalizeLedger(input: CriterionInput[]): Criterion[] {
     seen.add(id);
     const crit: Criterion = { ...c, id, mode: c.mode ?? "preference", weight: c.weight ?? 2 };
 
-    const declined = screenCriterion(c.label, c.check.kind === "other" ? c.check.description : undefined);
+    const declined = screenCriterion(c.label, ownWords(c.check));
     if (declined) return decline(crit, declined);
 
     crit.tier = TIER_BY_KIND[c.check.kind] ?? (STAND_INS.has(c.check.kind) ? (c.tier === "judged" ? "judged" : "computed") : c.tier);
     Object.assign(crit, methodFor(c.check));
     if (c.check.kind === "busyRoad" && crit.tier === "judged") crit.proxy ??= "Distance from busy roads";
-    if (c.check.kind === "near" && crit.tier === "judged") crit.proxy ??= `A ${PLACE_CATEGORIES[c.check.place].label} within ${c.check.withinMiles} mi`;
+    if (c.check.kind === "near" && crit.tier === "judged") crit.proxy ??= `${c.check.name ?? `A ${PLACE_CATEGORIES[c.check.place].label}`} within ${c.check.withinMiles} mi`;
     if (c.check.kind === "other") {
       crit.note = c.tier === "judged"
         ? "Can't verify from data; shown so you know we heard it"
@@ -185,7 +200,7 @@ function decline(c: Criterion, why: Declined, method?: string): Criterion {
 
 /** What the fair-housing second opinion reads for each criterion the rules let through, by criterion id. */
 export function secondOpinionTexts(ledger: Criterion[]): Map<string, string> {
-  return new Map(ledger.filter((c) => !c.declined).map((c) => [c.id, criterionText(c.label, c.check.kind === "other" ? c.check.description : undefined)]));
+  return new Map(ledger.filter((c) => !c.declined).map((c) => [c.id, criterionText(c.label, ownWords(c.check))]));
 }
 
 /**

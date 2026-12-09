@@ -155,6 +155,36 @@ test("flood: high risk fails, moderate risk passes unless asked to avoid it, and
   expect(moderate.receipt("high-ground")!.status).toBe("met");
 });
 
+
+const spot = (name: string, lat: number, lng: number) => ({ name, bbox: { minLat: lat, maxLat: lat, minLng: lng, maxLng: lng } });
+
+test("near a chain: only its branches count, and the ledger says which mapped names it was read as", async () => {
+  // A King Soopers next door to both homes; the Trader Joe's is 0.4 mi from one and 5 mi from the other.
+  const homes = [home("by-trader-joes", 36.45, -115.45), home("across-town", 36.45, -115.36)];
+  seedTiles("places", 0.2, homes.map((h) => ({ lat: h.latitude!, lng: h.longitude! })), 2.5 * M_PER_MILE, [
+    spot("King Soopers", 36.4501, -115.45), spot("King Soopers", 36.4501, -115.36), spot("", 36.45, -115.4501),
+    spot("Trader Joe's", 36.4558, -115.45), spot("Trader Joe’s Wine Shop", 36.6, -115.7),
+  ], "grocery|");
+
+  const { en, receipt } = await check(homes, { kind: "near", place: "grocery", withinMiles: 1, name: "trader joes" });
+  expect(receipt("by-trader-joes")).toMatchObject({ status: "met", evidence: "Trader Joe's, 0.4 mi straight line (OpenStreetMap)" });
+  expect(receipt("across-town")).toMatchObject({ status: "missed", evidence: 'No grocery store named "trader joes" mapped within 2.5 mi (OpenStreetMap)' });
+  expect(en.methods.get("it")).toBe('Nearest mapped grocery store named "trader joes", counting Trader Joe\'s, straight-line (OpenStreetMap)');
+});
+
+test("a chain that isn't mapped near any of the homes is unknown for all of them, not a miss", async () => {
+  const homes = [home("one", 36.85, -115.85), home("two", 36.85, -115.84)];
+  seedTiles("places", 0.2, homes.map((h) => ({ lat: h.latitude!, lng: h.longitude! })), 2.5 * M_PER_MILE, [spot("King Soopers", 36.8501, -115.85)], "grocery|");
+
+  // Costco is a warehouse club, which isn't one of the kinds of place in the extract; a typo lands here too.
+  const { en, receipt } = await check(homes, { kind: "near", place: "grocery", withinMiles: 1, name: "Costco" });
+  const none = 'No grocery store named "Costco" is mapped within 2.5 mi of these homes (OpenStreetMap), so this can\'t be checked';
+  expect(receipt("one")).toEqual({ criterionId: "it", status: "unknown", evidence: none, value: undefined });
+  expect(receipt("two")).toMatchObject({ status: "unknown" });
+  expect(en.methods.get("it")).toBe(`${none}. It may be spelled differently, or mapped as another kind of place`);
+  expect(en.pending.has("it")).toBe(false);
+});
+
 test("busy roads: a home passes when no highway or major road is within the distance asked for", async () => {
   const homes = [home("on-the-highway", 43.0503, -89.45), home("back-street", 43.07, -89.45)];
   const road = { name: "US Hwy 12", kind: "highway", path: [{ lat: 43.05, lng: -89.5 }, { lat: 43.05, lng: -89.4 }] };

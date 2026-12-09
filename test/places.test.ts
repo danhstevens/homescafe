@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeRings, distanceToItem, encodeRings } from "../src/data/places.ts";
+import { decodeRings, distanceToItem, encodeRings, nameMatches } from "../src/data/places.ts";
 import { distanceToBBox, simplifyRing } from "../src/geo.ts";
 
 // Around Denver. 0.001° of longitude ≈ 85 m here, 0.001° of latitude ≈ 111 m.
@@ -90,4 +90,62 @@ test("the loader stores outlines for parks and the local extract measures to the
   expect(res.park[1].name).toBe("Holed Park");
   expect(res.park[1].meters).toBeGreaterThan(80);
   expect(res.grocery[0].name).toBe("Corner Market");
+});
+
+/** [the name the user said, the name on the map, whether it's that chain] */
+const NAMES: [said: string, mapped: string, same: boolean][] = [
+  ["Trader Joe's", "Trader Joe's", true],
+  ["trader joes", "Trader Joe’s", true],
+  ["Whole Foods", "Whole Foods Market", true],
+  ["Walmart", "Walmart Neighborhood Market", true],
+  ["Sprouts", "Sprouts Farmers Market", true],
+  ["HEB", "H-E-B Grocery", true],
+  ["King Soopers", "KingSoopers", true],
+  ["Peets", "Peet's Coffee & Tea", true],
+  ["Cafe Rio", "Café Rio", true],
+  ["Whole Foods Market", "Whole Foods", false], // the user's words must all be there
+  ["Target", "Targeted Fitness", false],
+  ["Aldi", "Geraldine's Market", false],
+  ["Safeway", "King Soopers", false],
+  ["Trader Joe's", "", false], // mapped without a name
+];
+for (const [said, mapped, same] of NAMES) {
+  test(`"${said}" ${same ? "is" : "isn't"} "${mapped || "(unnamed)"}"`, () => expect(nameMatches(said, mapped)).toBe(same));
+}
+
+test("a chain with no branch near the homes is looked for across the metro before anything is said", async () => {
+  const dir = tmpdir();
+  const src = join(dir, "homescafe-chain-test.geojsonseq");
+  const out = join(dir, "homescafe-chain-test.sqlite");
+  const feature = (coordinates: [number, number], properties: Record<string, string>) => "\x1e" + JSON.stringify({ type: "Feature", geometry: { type: "Point", coordinates }, properties });
+  await Bun.write(src, [
+    feature(at(0.001, 0), { shop: "supermarket", name: "King Soopers" }),
+    feature(at(0.14, 0), { shop: "supermarket", name: "Trader Joe's" }), // about 7.4 mi east
+    feature(at(-0.9, -0.9), { highway: "trailhead" }), // far corners: the extract covers the wide search
+    feature(at(0.9, 0.9), { highway: "trailhead" }),
+  ].join("\n") + "\n");
+  expect(Bun.spawnSync(["bun", "scripts/load-places.ts", src, out]).exitCode).toBe(0);
+
+  const script = `
+    import { enrich } from "./src/engine/enrich.ts";
+    import { normalizeLedger } from "./src/engine/ledger.ts";
+    const homes = [{ id: "home", formattedAddress: "home", latitude: ${LAT}, longitude: ${LNG} }];
+    const out = {};
+    for (const name of ["Trader Joe's", "Costco"]) {
+      const ledger = normalizeLedger([{ label: "It", tier: "computed", mode: "filter", check: { kind: "near", place: "grocery", withinMiles: 1, name } }]);
+      const en = await enrich(homes, ledger, undefined, 5000);
+      out[name] = { receipt: en.computed.get("it").get("home"), method: en.methods.get("it") };
+    }
+    console.log(JSON.stringify(out));
+    process.exit(0); // enrich's time budget is still counting down`;
+  const run = Bun.spawnSync(["bun", "-e", script], {
+    env: { ...process.env, PLACES_PATH: out, CACHE_PATH: join(dir, "homescafe-chain-test-cache.sqlite") },
+  });
+  expect(run.exitCode).toBe(0);
+  const res = JSON.parse(run.stdout.toString().trim().split("\n").pop()!);
+  // Nothing within the usual 2.5 mi, but there is one across town: a miss, with how far.
+  expect(res["Trader Joe's"].receipt).toMatchObject({ status: "missed", evidence: "Trader Joe's, 7.4 mi straight line (OpenStreetMap)" });
+  expect(res["Trader Joe's"].method).toBe('Nearest mapped grocery store named "Trader Joe\'s", counting Trader Joe\'s, straight-line (OpenStreetMap)');
+  // Nothing by that name within 25 mi: unknown.
+  expect(res.Costco.receipt).toMatchObject({ status: "unknown", evidence: 'No grocery store named "Costco" is mapped within 25 mi of these homes (OpenStreetMap), so this can\'t be checked' });
 });

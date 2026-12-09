@@ -15,6 +15,7 @@ description: How to run a home search with HomesCafe: turn what the user says in
 - A criterion is a **filter** only when the user's language is hard ("must", "at least", "no more than", "under $X", "max"). Everything else is a **preference**; raise its weight (up to 5) when they stress it ("really want", "ideally").
 - Make commute and distance destinations specific: "Union Station, Denver, CO", not "downtown".
 - "Quiet street" becomes the busy-road distance check, and it stays judged: tell the user it's a proxy.
+- A chain the user names ("near a Trader Joe's", "walkable to a Starbucks") is a `near` criterion with the chain as `name`: any branch counts. It works for chains of the place types `near` covers (grocery, coffee, pharmacy, gym and the rest); Costco, Target or a restaurant chain stays `kind: "other"`. If the chain isn't mapped near the homes, the result says so and the check is unknown, not a miss.
 - A school district the user names is a `schoolDistrict` criterion (or the search area, when it's the only place they gave). It says which district serves the address, not which school a child would attend. Never rate or rank districts or schools; "good schools" stays `kind: "other"`.
 - "Not for sale is fine", "off-market" or "every home that fits" means `market: "all"`. Those homes have no asking price; say that a price shown for them is an estimate.
 
