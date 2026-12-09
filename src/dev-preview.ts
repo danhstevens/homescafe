@@ -25,7 +25,12 @@ const harness = (args: unknown) => `<script>
     displayMode: "inline",
     callTool,
     openExternal: ({ href }) => window.open(href, "_blank", "noopener"),
-    setWidgetState: async (s) => console.log("widgetState", s),
+    // Like ChatGPT: a changed widget state re-sends every global, the original toolOutput included.
+    setWidgetState: async (s) => {
+      const same = JSON.stringify(s) === JSON.stringify(window.openai.widgetState);
+      window.openai.widgetState = s;
+      if (!same) window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { ...window.openai } } }));
+    },
     requestDisplayMode: async ({ mode }) => {
       window.openai.displayMode = mode;
       window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { displayMode: mode } } }));

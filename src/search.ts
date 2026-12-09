@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { config } from "./config.ts";
 import { cacheGet, cachePut, DAY, mapLimit } from "./cache.ts";
-import { rememberHome } from "./details.ts";
+import { rememberHome, rememberSeen } from "./details.ts";
 import { getListings, RentCastError, type Area, type Estimate, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
 import { getRecord } from "./data/records.ts";
 import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
@@ -299,17 +299,26 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
       (l) => !!l.offMarket && l.estimate === undefined, async (l) => { l.estimate = (await getEstimate(l, args.intent)) ?? undefined; });
   }
 
-  // Remember what's on screen (and its record) so get_home_details costs nothing for it.
-  for (const e of shownRows(evaluated, ledger)) {
+  const result = buildResult(evaluated, ledger, args.intent, areaLabel(area), source, narrowedBy(ledger, pre), query);
+  result.anchors = anchors;
+
+  // Remember what's on screen (its listing, record, receipts and price context) so
+  // get_home_details and compare_homes cost nothing for it and show the same evidence.
+  const priceCtx = new Map<string, PriceContext>();
+  const walk = (c: HomeCard) => { if (c.priceContext) priceCtx.set(c.id, c.priceContext); c.units?.forEach(walk); };
+  [...result.results, ...result.nearMisses, ...result.offMarket].forEach(walk);
+  const searchedAt = Date.now();
+  const remember = (e: Evaluated) => {
     rememberHome(args.intent, e.listing);
+    rememberSeen(args.intent, e.listing.id, { receipts: e.receipts, ledger, anchors, priceContext: priceCtx.get(e.listing.id), searchedAt });
+  };
+  for (const e of shownRows(evaluated, ledger)) {
+    remember(e);
     const rec = ctx.records?.get(e.listing.id);
     if (rec && !cacheGet("record", e.listing.id)) cachePut("record", e.listing.id, rec, 30 * DAY);
   }
-
-  const result = buildResult(evaluated, ledger, args.intent, areaLabel(area), source, narrowedBy(ledger, pre), query);
-  result.anchors = anchors;
-  const byListing = new Map(evaluated.map((e) => [e.listing.id, e.listing]));
-  for (const x of result.extremes) for (const h of x.homes) { const l = byListing.get(h.id); if (l) rememberHome(args.intent, l); }
+  const byListing = new Map(evaluated.map((e) => [e.listing.id, e]));
+  for (const x of result.extremes) for (const h of x.homes) { const e = byListing.get(h.id); if (e) remember(e); }
   return result;
 }
 
@@ -500,7 +509,10 @@ function extremesOf(matches: Evaluated[], ledger: Criterion[], intent: Intent, p
   const addr = (l: Listing) => (l.addressLine1 ? [l.addressLine1, l.addressLine2].filter(Boolean).join(", ") : l.formattedAddress);
   const pick = (label: string, val: (e: Evaluated) => number | undefined, fmt: (e: Evaluated, v: number) => string, dir: 1 | -1) => {
     const rows = matches.map((e) => ({ e, v: val(e) })).filter((r): r is { e: Evaluated; v: number } => r.v != null)
-      .sort((a, b) => dir * (a.v - b.v)).slice(0, 3);
+      .sort((a, b) => dir * (a.v - b.v))
+      // One home per building, so three units of one tower don't fill the answer.
+      .filter((r, i, all) => { const b = buildingKey(r.e.listing); return !b || all.findIndex((x) => buildingKey(x.e.listing) === b) === i; })
+      .slice(0, 3);
     if (rows.length) out.push({ label, homes: rows.map(({ e, v }) => ({ id: e.listing.id, address: addr(e.listing), value: fmt(e, v) })) });
   };
   for (const c of ledger) {

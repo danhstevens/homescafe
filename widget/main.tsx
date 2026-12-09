@@ -3,22 +3,21 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { connectBridge, type Bridge } from "./bridge.ts";
 import type { HomeCard, SearchResult } from "../src/search.ts";
 import type { Criterion, CriterionInput } from "../src/engine/ledger.ts";
-import type { Status } from "../src/engine/evaluate.ts";
 import type { Relaxation } from "../src/engine/relax.ts";
 import { HomesMap, type Pin } from "./map.tsx";
+import { fmtPrice, ICON, Photo } from "./common.tsx";
+import { CompareView } from "./compare.tsx";
+import type { Comparison } from "../src/compare.ts";
 import { priceContextText, type PriceContext } from "../src/engine/pricing.ts";
 
 type Selection = { id: string; from: "map" | "card" } | null;
 type PickProps = { selected: Selection; onPick: (id: string) => void; onHover: (id: string | null) => void };
+/** Homes ticked for a side-by-side comparison (2-4). */
+type CompareProps = { picked: string[]; onToggle: (id: string) => void };
+const MAX_COMPARE = 4;
 
-const ICON: Record<Status, string> = { met: "✓", missed: "✕", unknown: "?" };
 const INLINE_CARDS = 6;
 
-function fmtPrice(n: number | undefined, intent: "buy" | "rent") {
-  if (n == null) return "Price n/a";
-  if (intent === "rent") return `$${n.toLocaleString()}/mo`;
-  return n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${Math.round(n / 1000)}K`;
-}
 
 const counts = (c: Criterion) => !c.declined && c.check.kind !== "other";
 
@@ -146,28 +145,10 @@ function Relaxations({ items, busy, onApply }: { items: Relaxation[]; busy: bool
 
 // ---------------------------------------------------------------- cards
 
-function Photo({ home }: { home: HomeCard }) {
-  const p = home.photos;
-  const [kind, setKind] = useState<"sv" | "sat">(p?.streetView ? "sv" : "sat");
-  const [failed, setFailed] = useState(false);
-  if (!p || failed) return <div class="photo photo-none">No photo</div>;
-  const src = kind === "sv" && p.streetView ? p.streetView : p.satellite;
-  return (
-    <div class="photo">
-      <img src={src} alt={`${kind === "sv" ? "Street view" : "Satellite view"} of ${home.address}`} loading="lazy"
-        onError={() => (kind === "sv" ? setKind("sat") : setFailed(true))} />
-      {kind === "sat" && <span class="pin" aria-hidden="true" />}
-      {p.streetView && (
-        <button class="photo-toggle" onClick={() => setKind(kind === "sv" ? "sat" : "sv")}>
-          {kind === "sv" ? "Satellite" : "Street"}
-        </button>
-      )}
-      <span class="attrib">{kind === "sv" ? "Google Street View" : "Esri, Maxar"}</span>
-    </div>
-  );
-}
 
-function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { home: HomeCard; intent: "buy" | "rent"; ledger: Criterion[]; openLink: (h: string) => void } & PickProps) {
+function Card({ home, intent, ledger, openLink, selected, onPick, onHover, picked, onToggle }: { home: HomeCard; intent: "buy" | "rent"; ledger: Criterion[]; openLink: (h: string) => void } & PickProps & CompareProps) {
+  const ticked = picked.includes(home.id);
+  const full = !ticked && picked.length >= MAX_COMPARE;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLElement>(null);
   const isSel = selected?.id === home.id;
@@ -195,6 +176,9 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
       onMouseEnter={() => onHover(home.id)} onMouseLeave={() => onHover(null)}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, a")) onPick(home.id); }}>
       <Photo home={home} />
+      <button class={`cmp-toggle${ticked ? " on" : ""}`} disabled={full} aria-pressed={ticked}
+        title={full ? `Compare up to ${MAX_COMPARE} homes` : ticked ? "Remove from comparison" : "Add to comparison"}
+        onClick={() => onToggle(home.id)}>{ticked ? "✓ Comparing" : "+ Compare"}</button>
       <div class="card-body">
         <header class="card-head">
           {units
@@ -247,7 +231,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
   );
 }
 
-function Cards({ homes, intent, ledger, bridge, expanded, ...pick }: { homes: HomeCard[]; intent: "buy" | "rent"; ledger: Criterion[]; bridge: Bridge; expanded: boolean } & PickProps) {
+function Cards({ homes, intent, ledger, bridge, expanded, ...pick }: { homes: HomeCard[]; intent: "buy" | "rent"; ledger: Criterion[]; bridge: Bridge; expanded: boolean } & PickProps & CompareProps) {
   const [all, setAll] = useState(false);
   // A pin picked on the map opens the full list if its card is past the first few.
   const sel = pick.selected ? homes.findIndex((h) => h.id === pick.selected!.id) : -1;
@@ -264,15 +248,24 @@ function Cards({ homes, intent, ledger, bridge, expanded, ...pick }: { homes: Ho
 
 function Widget() {
   const [data, setData] = useState<SearchResult | null>(null);
+  const [cmp, setCmp] = useState<Comparison | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
   const [history, setHistory] = useState<SearchResult[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busyText, setBusyText] = useState<string | null>(null);
+  const busy = busyText != null;
+  const setBusy = (on: boolean, text = "Re-checking homes…") => setBusyText(on ? text : null);
   const [refineError, setRefineError] = useState<string | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [mode, setMode] = useState("inline");
   const [selected, setSelected] = useState<Selection>(null);
   const [hovered, setHovered] = useState<string | null>(null);
-  const pick = { selected, onPick: (id: string) => setSelected({ id, from: "card" }), onHover: setHovered };
-  const bridge = useMemo(() => connectBridge<SearchResult>({ onResult: (r) => { setData(r); setHistory([]); }, onTheme: setTheme, onDisplayMode: setMode }), []);
+  const onToggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < MAX_COMPARE ? [...p, id] : p));
+  const pick = { selected, onPick: (id: string) => setSelected({ id, from: "card" }), onHover: setHovered, picked, onToggle };
+  const bridge = useMemo(() => connectBridge<SearchResult | Comparison>({
+    // compare_homes called by the model renders the comparison on its own; search results replace everything.
+    onResult: (r) => { if (r.view === "compare") setCmp(r); else { setData(r); setCmp(null); setPicked([]); setHistory([]); } },
+    onTheme: setTheme, onDisplayMode: setMode,
+  }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   async function rerun(ledger: Criterion[], what: string, market = data?.query.market ?? "listed") {
@@ -286,6 +279,7 @@ function Widget() {
       setHistory((h) => [...h, data]);
       setData(next);
       setSelected(null);
+      setPicked([]);
       bridge.tellModel(`The user changed the search in the HomesCafe widget (${what}). Use these results for follow-up questions:\n${text}`);
     } catch (err) {
       setRefineError(err instanceof Error ? err.message : "Couldn't update the search");
@@ -302,6 +296,22 @@ function Widget() {
     void rerun(next, r.label);
   }
 
+  async function compare() {
+    if (!data || picked.length < 2) return;
+    setBusy(true, "Lining the homes up side by side…");
+    setRefineError(null);
+    try {
+      const { data: c, text } = await bridge.callTool<Comparison>("compare_homes", { ids: picked, intent: data.intent });
+      if (!c || c.error) throw new Error(c?.error ?? "No result");
+      setCmp(c);
+      bridge.tellModel(`The user is comparing ${c.homes.length} homes side by side in the HomesCafe widget. Use this for follow-up questions:\n${text}`);
+    } catch (err) {
+      setRefineError(err instanceof Error ? err.message : "Couldn't compare these homes");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function undo() {
     const prev = history[history.length - 1];
     if (!prev) return;
@@ -316,6 +326,7 @@ function Widget() {
     ...(data.query.market === "all" ? data.offMarket.map((home) => ({ home, kind: "off" as const })) : []),
   ], [data]);
 
+  if (cmp) return <CompareView c={cmp} theme={theme} openLink={bridge.openLink} onBack={data ? () => setCmp(null) : undefined} />;
   if (!data) return <div class="empty">Checking homes against your criteria…</div>;
   if (data.error) return <div class="empty error">{data.error}</div>;
   const expanded = mode === "fullscreen";
@@ -344,7 +355,7 @@ function Widget() {
         </div>
       </div>
       <Ledger ledger={data.ledger} busy={busy} onChange={(next) => void rerun(next, "edited criteria")} />
-      {busy && <div class="status">Re-checking homes…</div>}
+      {busy && <div class="status">{busyText}</div>}
       {refineError && <div class="status error">{refineError}</div>}
       <Relaxations items={data.relaxations} busy={busy} onApply={applyRelaxation} />
       <div class={expanded ? "split" : "stack"}>
@@ -382,6 +393,13 @@ function Widget() {
       )}
       </div>
       </div>
+      {picked.length > 0 && (
+        <div class="cmp-bar" role="region" aria-label="Comparison">
+          <span>{picked.length} of {MAX_COMPARE} picked{picked.length < 2 ? "; pick one more" : ""}</span>
+          <button class="ghost" onClick={() => setPicked([])}>Clear</button>
+          <button class="primary" disabled={picked.length < 2 || busy} onClick={() => void compare()}>Compare {picked.length > 1 ? picked.length : ""} side by side</button>
+        </div>
+      )}
     </div>
   );
 }

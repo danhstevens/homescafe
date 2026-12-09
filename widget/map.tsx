@@ -9,7 +9,8 @@ import type { Criterion } from "../src/engine/ledger.ts";
  * targets). Clicking a pin selects its card; hovering a card lifts its pin.
  */
 export type PinKind = "match" | "near" | "off";
-export type Pin = { home: HomeCard; kind: PinKind };
+/** `tag` prefixes the pin's label, e.g. the column letter in a comparison. */
+export type Pin = { home: HomeCard; kind: PinKind; tag?: string };
 
 const ORIGIN = (window as unknown as { HOMESCAFE_ORIGIN?: string }).HOMESCAFE_ORIGIN ?? "";
 const ATTRIBUTION = "Esri, HERE, Garmin, © OpenStreetMap contributors";
@@ -96,14 +97,14 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
     // Leading homes: the first few matches (or, with none, the first few near misses).
     const lead = pins.filter((p) => p.kind === (pins.some((x) => x.kind === "match") ? "match" : "near")).slice(0, MAJOR);
     const major = new Set(lead.map((p) => p.home.id));
-    for (const { home: h, kind } of pins) {
+    for (const { home: h, kind, tag } of pins) {
       if (h.latitude == null || h.longitude == null) continue;
       const at = L.latLng(h.latitude, h.longitude);
       const title = `${pinLabel(h, intent)}, ${h.units ? h.building ?? h.address : h.address}${h.nearMiss ? ` (misses ${h.nearMiss.label})` : h.offMarket ? " (not on the market)" : ""}`;
       const mk = L.marker(at, {
         icon: L.divIcon({
           className: "mpin-wrap", iconSize: [0, 0],
-          html: `<span class="mk k-${kind}${major.has(h.id) ? " major" : ""}"><span class="mpin">${esc(pinLabel(h, intent))}</span><span class="mdot"></span></span>`,
+          html: `<span class="mk k-${kind}${major.has(h.id) ? " major" : ""}"><span class="mpin">${tag ? `<b>${esc(tag)}</b> ` : ""}${esc(pinLabel(h, intent))}</span><span class="mdot"></span></span>`,
         }),
         riseOnHover: true, title, alt: title, zIndexOffset: baseZ(kind, major.has(h.id)),
       }).on("click", () => select.current(h.id)).addTo(g);
@@ -148,7 +149,7 @@ export function HomesMap({ pins, anchors, ledger, intent, theme, selected, hover
     <div class={`map-wrap${tall ? " tall" : ""}`}>
       <div ref={el} class="map" role="region" aria-label="Map of the homes shown" />
       <div class="map-legend" aria-hidden="true">
-        <span><i class="lg lg-match" />Fits</span>
+        {pins.some((p) => p.kind === "match" && !p.tag) && <span><i class="lg lg-match" />Fits</span>}
         {pins.some((p) => p.kind === "near") && <span><i class="lg lg-near" />Misses one</span>}
         {pins.some((p) => p.kind === "off") && <span><i class="lg lg-off" />Not on the market</span>}
         {anchors.length > 0 && <span><i class="lg lg-anchor">★</i>{anchors.length === 1 ? "Your destination" : "Your places"}</span>}

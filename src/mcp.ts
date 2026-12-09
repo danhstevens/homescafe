@@ -3,15 +3,16 @@ import { config } from "./config.ts";
 import { errorResult, runSearch, SearchInput, summarize, type SearchArgs } from "./search.ts";
 import { widgetHtml } from "./widget.ts";
 import { DetailsInput, detailsText, homeDetails, type DetailsArgs } from "./details.ts";
+import { CompareInput, compareHomes, compareText, type CompareArgs } from "./compare.ts";
 
 // Bump the version when the widget changes shape, so hosts fetch it again.
-export const WIDGET_URI = "ui://widget/homescafe-v3.html";
+export const WIDGET_URI = "ui://widget/homescafe-v4.html";
 const WIDGET_MIME = "text/html;profile=mcp-app";
 
 // The first 512 characters matter most: ledger rules and fair housing.
 const INSTRUCTIONS = `HomesCafe finds US homes (for sale or rent) by any criteria. Turn the user's words into a criteria ledger: one entry per thing they asked for; never drop one. mode=filter only for must/at least/no more than/under; otherwise preference. Fair housing: never pass criteria about who lives somewhere (race, religion, national origin, sex, disability, familial status, source of income); say you can't, and offer lawful objective criteria (a specific place, parks, schools).
 
-If the user hasn't named an area, ask for one (city + state, ZIP, or a point and radius) before searching. Call search_homes once per new search; use market "all" when they're open to homes that aren't for sale. The widget lets the user edit criteria and apply relaxations themselves; answer follow-up questions from the latest tool result instead of searching again, and use get_home_details for "tell me more" about one home. Never invent facts about a home or describe a neighborhood's character from general knowledge; say a criterion is unknown when the receipt says unknown, and never present an estimate as an asking price. For "is this a good price?" use the price context in the results: it compares asking $/sqft with similar listings in the same search and is not an appraisal.`;
+If the user hasn't named an area, ask for one (city + state, ZIP, or a point and radius) before searching. Call search_homes once per new search; use market "all" when they're open to homes that aren't for sale. The widget lets the user edit criteria and apply relaxations themselves; answer follow-up questions from the latest tool result instead of searching again, use get_home_details for "tell me more" about one home, and compare_homes for "compare these" or "which is better for us" between 2-4 homes. Never invent facts about a home or describe a neighborhood's character from general knowledge; say a criterion is unknown when the receipt says unknown, and never present an estimate as an asking price. For "is this a good price?" use the price context in the results: it compares asking $/sqft with similar listings in the same search and is not an appraisal.`;
 
 const SEARCH_DESCRIPTION = `Search active US listings (buy or rent) in an area and check each home against a criteria ledger. Returns ranked homes with per-criterion receipts (met / missed / unknown, with evidence and source), near misses that miss exactly one hard filter, and relaxations with real counts.
 
@@ -53,7 +54,7 @@ export function createServer() {
             domain: config.publicUrl,
             csp: { connectDomains: [], resourceDomains: [config.publicUrl] },
           },
-          "openai/widgetDescription": "Shows the criteria ledger, a map of every home shown (price pins) and the places criteria are measured from, ranked homes with photos, fit receipts and price context ($/sqft vs similar listings, days on market, earlier list price), near misses, and one-tap relaxations. The user can switch criteria between must-have and nice-to-have, remove them, and re-run the search here.",
+          "openai/widgetDescription": "Shows the criteria ledger, a map of every home shown (price pins) and the places criteria are measured from, ranked homes with photos, fit receipts and price context ($/sqft vs similar listings, days on market, earlier list price), near misses, and one-tap relaxations; the user can tick homes to compare side by side. compare_homes results show a side-by-side table with a map. The user can switch criteria between must-have and nice-to-have, remove them, and re-run the search here.",
         },
       }],
     }),
@@ -106,6 +107,32 @@ export function createServer() {
       } catch (err) {
         console.error("get_home_details failed:", err);
         return { content: [{ type: "text", text: "Couldn't load this home's details right now." }], isError: true };
+      }
+    },
+  );
+
+  server.registerTool(
+    "compare_homes",
+    {
+      title: "Compare homes",
+      description: "Compare 2-4 homes from search_homes results side by side, by id: price, size, beds/baths, price context ($/sqft vs similar listings, days on market), each of the user's criteria with the receipts from their latest search, public-record features (garage, pool, fireplace, stories, tax) and surroundings (flood zone, nearest major road, grocery, park, school, rail station). Use for \"compare the first two\", \"which is better for us\", \"A vs B\". Shows a side-by-side table in the widget.",
+      inputSchema: CompareInput,
+      annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true },
+      _meta: {
+        ui: { resourceUri: WIDGET_URI },
+        "openai/outputTemplate": WIDGET_URI,
+        "openai/toolInvocation/invoking": "Lining the homes up",
+        "openai/toolInvocation/invoked": "Homes compared",
+        "openai/widgetAccessible": true,
+      },
+    },
+    async (args) => {
+      try {
+        const c = await compareHomes(args as CompareArgs);
+        return { structuredContent: c, content: [{ type: "text", text: compareText(c) }], isError: Boolean(c.error) };
+      } catch (err) {
+        console.error("compare_homes failed:", err);
+        return { content: [{ type: "text", text: "Couldn't compare these homes right now." }], isError: true };
       }
     },
   );

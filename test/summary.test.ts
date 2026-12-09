@@ -84,3 +84,11 @@ test("units in one building share one card instead of filling the list", () => {
   expect(building.units!.map((u) => u.unit).sort()).toEqual(["Apt 4K", "Apt 5K", "Apt 6K", "Apt 7K", "Apt 8K"]);
   expect(summarize(r)).toContain("ONE BUILDING, 5 units in this group");
 });
+
+test("best-across-all answers list one unit per building", () => {
+  const units = [1, 2, 3].map((u) => home(100 + u, { addressLine1: "222 West Ave", addressLine2: `Unit ${u}`, zipCode: "78701", price: 300_000 + u }));
+  const rows = evaluate([...units, home(1), home(2)], ledger, "buy", { computed: commute({ h101: 10, h102: 10, h103: 10, h1: 12, h2: 14 }) });
+  const r = buildResult(rows, ledger, "buy", "Denver, CO", source);
+  const cheapest = r.extremes.find((x) => x.label === "Lowest price")!;
+  expect(cheapest.homes.map((h) => h.id)).toEqual(["h101", "h1", "h2"]);
+});

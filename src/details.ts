@@ -11,6 +11,10 @@ import { portalLinks } from "./data/links.ts";
 import { describeField, money } from "./engine/evaluate.ts";
 import { fmtMiles, M_PER_FOOT, M_PER_MILE } from "./geo.ts";
 import { withTimeout } from "./cache.ts";
+import type { Receipt } from "./engine/evaluate.ts";
+import type { Criterion } from "./engine/ledger.ts";
+import type { PriceContext } from "./engine/pricing.ts";
+import type { Anchor } from "./search.ts";
 
 /**
  * Everything we know about one home, for "tell me more about this one".
@@ -46,6 +50,17 @@ const homeKey = (intent: Intent, id: string) => `${intent}:${id}`;
 /** Called by search for every home it shows, so details can find them without a request. */
 export function rememberHome(intent: Intent, l: Listing) {
   cachePut("home", homeKey(intent, l.id), l, 7 * DAY);
+}
+
+/** What the latest search that showed a home said about it, so a comparison shows the same receipts. */
+export type Seen = { receipts: Receipt[]; ledger: Criterion[]; anchors: Anchor[]; priceContext?: PriceContext; searchedAt: number };
+
+export function rememberSeen(intent: Intent, id: string, s: Seen) {
+  cachePut("seen", homeKey(intent, id), s, 7 * DAY);
+}
+
+export function recallHome(intent: Intent, id: string): { home?: Listing; seen?: Seen } {
+  return { home: cacheGet<Listing>("home", homeKey(intent, id))?.value, seen: cacheGet<Seen>("seen", homeKey(intent, id))?.value };
 }
 
 const dist = (m: number) => (m < 0.2 * M_PER_MILE ? `${Math.round(m / M_PER_FOOT).toLocaleString()} ft` : fmtMiles(m));

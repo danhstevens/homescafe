@@ -29,8 +29,20 @@ export function connectBridge<T>(handlers: {
   const app = new App({ name: "homescafe-widget", version: "0.2.0" }, {}, { autoResize: true });
   let connected = false;
 
+  // ChatGPT re-sends every global (the original toolOutput included) whenever any of them
+  // changes: widget state, height, display mode. Only a result we haven't seen is news;
+  // otherwise a repeat of the first search would wipe out a comparison or a refined search.
+  const seen = new Set<string>();
+  const isNew = (out: unknown) => {
+    const key = JSON.stringify(out);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+  const deliver = (out: unknown) => { if (out && isNew(out)) handlers.onResult(out as T); };
+
   app.ontoolinput = (p) => handlers.onInput?.((p.arguments ?? {}) as Record<string, unknown>);
-  app.ontoolresult = (r) => { if (r.structuredContent) handlers.onResult(r.structuredContent as T); };
+  app.ontoolresult = (r) => deliver(r.structuredContent);
   app.onhostcontextchanged = (ctx) => {
     if (ctx.theme) handlers.onTheme?.(ctx.theme);
     if (ctx.displayMode) handlers.onDisplayMode?.(ctx.displayMode);
@@ -38,13 +50,13 @@ export function connectBridge<T>(handlers: {
 
   // ChatGPT may have results ready before the handshake finishes.
   const oa = openai();
-  if (oa?.toolOutput) handlers.onResult(oa.toolOutput as T);
+  deliver(oa?.toolOutput);
   if (oa?.toolInput) handlers.onInput?.(oa.toolInput as Record<string, unknown>);
   if (oa?.theme) handlers.onTheme?.(oa.theme);
   if (oa?.displayMode) handlers.onDisplayMode?.(oa.displayMode);
   window.addEventListener("openai:set_globals", (e) => {
     const g = (e as CustomEvent<{ globals: OpenAiGlobals }>).detail?.globals;
-    if (g?.toolOutput) handlers.onResult(g.toolOutput as T);
+    deliver(g?.toolOutput);
     if (g?.theme) handlers.onTheme?.(g.theme);
     if (g?.displayMode) handlers.onDisplayMode?.(g.displayMode);
   });
@@ -66,6 +78,8 @@ export function connectBridge<T>(handlers: {
         : await openai()?.callTool?.(name, args);
       if (!r) throw new Error("This host doesn't let the widget run searches");
       const text = (r.content ?? []).map((c) => c.text ?? "").join("\n");
+      // The widget shows this itself; if the host echoes it back as toolOutput, it isn't news.
+      if (r.structuredContent) isNew(r.structuredContent);
       return { data: r.structuredContent as R | undefined, text };
     },
     /** Tells the model what the user changed in the widget, so follow-ups use it. */
