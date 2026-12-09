@@ -11,7 +11,7 @@ rsync -az --delete \
 
 if [[ "${1:-}" == "--env" ]]; then
   # Straight from this machine to the server; the keys never pass through anything else.
-  grep -vE '^(PUBLIC_URL|PORT|CACHE_PATH|PLACES_PATH|NODE_ENV)=' .env | ssh "$HOST" 'cat > /opt/homescafe/app/.env && chmod 640 /opt/homescafe/app/.env'
+  grep -vE '^(PUBLIC_URL|PORT|CACHE_PATH|PLACES_PATH|NODE_ENV|RENTCAST_MONTHLY_CAP|RENTCAST_CYCLE_DAY)=' .env | ssh "$HOST" 'cat > /opt/homescafe/app/.env && chmod 640 /opt/homescafe/app/.env'
 fi
 
 ssh "$HOST" DOMAIN="$DOMAIN" 'bash -s' <<'REMOTE'

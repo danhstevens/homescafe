@@ -1,0 +1,49 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "homescafe",
+  "version": "0.3.0",
+  "description": "Find US homes, for sale, for rent or not on the market at all, that fit any criteria: commute at rush hour, flood zones, trailheads, garages, quiet streets. Every result shows which criteria it meets, misses or can't verify, with evidence.",
+  "author": {
+    "name": "Dan Stevens",
+    "url": "https://github.com/danhstevens"
+  },
+  "homepage": "https://github.com/danhstevens/homescafe",
+  "repository": "https://github.com/danhstevens/homescafe",
+  "keywords": [
+    "real estate",
+    "homes",
+    "house hunting",
+    "rentals",
+    "commute",
+    "flood zone",
+    "relocation"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "HomesCafe",
+        "shortDescription": "Homes that fit any criteria",
+        "longDescription": "Describe the home you want the way you'd tell a friend: \"3+ beds under $750K, under 30 minutes to downtown at rush hour, not in a flood zone, near a trailhead, with a garage, on a quiet street.\" HomesCafe turns that into a list of criteria you can see and edit, then checks every home in the area against each one.\n\nSome criteria come straight from the listing (price, beds). Some it computes (drive time with a rush-hour estimate, FEMA flood zones, distance to trailheads, parks and grocery stores, distance from busy roads). Some it can only judge, and it says so. Each home gets a receipt: met, missed or unknown, with the evidence and its source. It never fills a gap with a guess.\n\nWhen nothing fits perfectly, it shows the homes that miss by exactly one thing and how many more homes each trade-off would add (\"raise the budget to $825K: +93 homes\"). Switch any criterion between must-have and nice-to-have right in the results.\n\nIt also covers homes for rent and homes that aren't on the market, using public property records. It won't search by who lives in a neighborhood; ask about places, commutes and features instead.\n\nData: RentCast listings and property records, OpenStreetMap, OSRM routing, FEMA flood maps, US Census roads, Google Street View and Esri imagery.",
+        "developerName": "Dan Stevens",
+        "category": "Lifestyle",
+        "capabilities": [
+          "Interactive results",
+          "Read-only"
+        ],
+        "websiteURL": "https://github.com/danhstevens/homescafe",
+        "supportURL": "https://github.com/danhstevens/homescafe/issues",
+        "privacyPolicyURL": "https://45-77-6-101.sslip.io/privacy",
+        "termsOfServiceURL": "https://45-77-6-101.sslip.io/terms",
+        "defaultPrompt": [
+          "Denver, 3+ beds under $750K, under 30 min to Union Station at rush hour, not in a flood zone, near a trailhead, garage",
+          "2-bed rentals in Austin under $2,500, a 20-minute bike ride from UT, walkable to a grocery store, on a quiet street",
+          "Single-story homes with a pool near a park in Phoenix 85018, including ones that aren't for sale"
+        ],
+        "brandColor": "#1F5F4A",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.svg"
+      },
+      "onboardingSkill": "./skills/home-search/SKILL.md"
+    }
+  }
+}

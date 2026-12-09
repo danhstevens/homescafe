@@ -16,6 +16,8 @@ export type Evaluated = {
   receipts: Receipt[];
   /** Hard filters this home misses. */
   misses: string[];
+  /** Hard filters we couldn't verify for this home (unknown is not a pass). */
+  unverified: string[];
   /** 0-100, from preferences only. */
   score: number;
   unknowns: number;
@@ -64,6 +66,7 @@ export function compare(n: number, op: "<=" | ">=" | "=", target: number) {
 
 function checkField(l: Listing, c: Criterion, check: CheckOf<"field">, intent: "buy" | "rent"): Receipt {
   const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
+  if (l.offMarket && (check.field === "price" || check.field === "pricePerSqft" || check.field === "daysOnMarket")) return checkOffMarket(l, c, check, intent);
   const v = fieldValue(l, check.field);
   // A listing with no HOA field is not proof of $0 HOA; leave unknown.
   if (v == null) return r("unknown", `Listing doesn't state ${FIELD_NAMES[check.field] ?? check.field}`);
@@ -73,6 +76,27 @@ function checkField(l: Listing, c: Criterion, check: CheckOf<"field">, intent: "
     return r(want.includes(String(v).toLowerCase()) ? "met" : "missed", ev);
   }
   return r(compare(Number(v), check.op, check.value) ? "met" : "missed", ev, Number(v));
+}
+
+/** Homes that aren't on the market have no asking price: judge price on the estimate if we have one, never on a guess. */
+function checkOffMarket(l: Listing, c: Criterion, check: CheckOf<"field">, intent: "buy" | "rent"): Receipt {
+  const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
+  if (check.field === "daysOnMarket") return r("unknown", "Not on the market");
+  const op = check.op as "<=" | ">=" | "=";
+  const e = l.estimate;
+  if (!e) {
+    const sold = l.lastSalePrice && l.lastSaleDate ? `; last sold for ${money(l.lastSalePrice)} in ${l.lastSaleDate.slice(0, 4)}` : "";
+    return r("unknown", `Not on the market, so no asking ${intent === "rent" ? "rent" : "price"}${sold}`);
+  }
+  const what = intent === "buy" ? "value" : "rent";
+  if (check.field === "pricePerSqft") {
+    if (!l.squareFootage) return r("unknown", "Not on the market; square footage not on record");
+    const v = Math.round(e.value / l.squareFootage);
+    return r(compare(v, op, Number(check.value)) ? "met" : "missed", `Est. $${v}/sqft (automated ${what} estimate; not listed)`, v);
+  }
+  const range = e.low && e.high ? `, range ${describeField("price", e.low, intent)} to ${describeField("price", e.high, intent)}` : "";
+  const ev = `Est. ${describeField("price", e.value, intent)} (automated ${what} estimate${range}; not listed)`;
+  return r(compare(e.value, op, Number(check.value)) ? "met" : "missed", ev, e.value);
 }
 
 function checkRecord(l: Listing, c: Criterion, check: CheckOf<"record">, records?: Context["records"]): Receipt {
@@ -126,6 +150,7 @@ export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy"
   const receipts = ledger.map((c) => checkCriterion(listing, c, intent, ctx));
   const byId = new Map(receipts.map((r) => [r.criterionId, r]));
   const misses = active.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "missed").map((c) => c.id);
+  const unverified = active.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "unknown").map((c) => c.id);
   let got = 0;
   for (const c of prefs) {
     const s = byId.get(c.id)!.status;
@@ -133,18 +158,21 @@ export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy"
   }
   const score = totalWeight ? Math.round((100 * got) / totalWeight) : 100;
   const unknowns = active.filter((c) => byId.get(c.id)?.status === "unknown").length;
-  return { listing, receipts, misses, score, unknowns };
+  return { listing, receipts, misses, unverified, score, unknowns };
 }
 
 export function evaluate(listings: Listing[], ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated[] {
   return listings.map((l) => evaluateOne(l, ledger, intent, ctx));
 }
 
-/** Matches first by fit score, then fewer unknowns, then newest listing. */
+/** Confirmed must-haves first, then fit score, then fewer unknowns, then newest listing. */
 export function rank(rows: Evaluated[]): Evaluated[] {
   return [...rows].sort((a, b) =>
+    a.unverified.length - b.unverified.length ||
     b.score - a.score ||
     a.unknowns - b.unknowns ||
+    // At equal fit, listed homes first: they're the ones you can act on today.
+    Number(!!a.listing.offMarket) - Number(!!b.listing.offMarket) ||
     (a.listing.daysOnMarket ?? 9999) - (b.listing.daysOnMarket ?? 9999),
   );
 }

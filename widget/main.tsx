@@ -120,22 +120,27 @@ function Card({ home, intent, ledger, openLink }: { home: HomeCard; intent: "buy
     home.bathrooms != null && `${home.bathrooms} ba`,
     home.squareFootage && `${home.squareFootage.toLocaleString()} sqft`,
     home.yearBuilt && `built ${home.yearBuilt}`,
+    home.offMarket && home.lastSale && `last sold ${fmtPrice(home.lastSale.price, "buy")} in ${home.lastSale.date.slice(0, 4)}`,
   ].filter(Boolean).join(" · ");
   const checked = home.receipts.filter((r) => { const c = byId.get(r.criterionId); return c && counts(c); });
   const met = checked.filter((r) => r.status === "met").length;
   const unknown = checked.filter((r) => r.status === "unknown").length;
+  const unverified = home.nearMiss ? [] : checked.filter((r) => r.status === "unknown" && byId.get(r.criterionId)?.mode === "filter").map((r) => byId.get(r.criterionId)!.label);
   return (
     <article class={`card${home.nearMiss ? " near" : ""}`}>
       <Photo home={home} />
       <div class="card-body">
         <header class="card-head">
-          <div class="price">{fmtPrice(home.price, intent)}</div>
+          {home.offMarket
+            ? <div class="price">{home.estimate ? <>Est. {fmtPrice(home.estimate.value, intent)}</> : <span class="price-none">No asking price</span>} <span class="off-badge" title="From public records: this home isn't listed for sale or rent right now.">Not on the market</span></div>
+            : <div class="price">{fmtPrice(home.price, intent)}</div>}
           <div class="addr">{home.address}{home.city ? `, ${home.city}` : ""}</div>
           <div class="facts">{facts || home.propertyType}</div>
         </header>
         {home.nearMiss && (
           <div class="miss-badge">Misses “{home.nearMiss.label}”{home.nearMiss.gap ? `: ${home.nearMiss.gap}` : ""}</div>
         )}
+        {unverified.length > 0 && <div class="unverified-badge">Couldn't verify: {unverified.join(", ")}</div>}
         {checked.length > 0 && (
           <button class="receipt-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
             <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · {open ? "hide receipt" : "show receipt"}
@@ -185,12 +190,12 @@ function Widget() {
   const bridge = useMemo(() => connectBridge<SearchResult>({ onResult: (r) => { setData(r); setHistory([]); }, onTheme: setTheme, onDisplayMode: setMode }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
-  async function rerun(ledger: Criterion[], what: string) {
+  async function rerun(ledger: Criterion[], what: string, market = data?.query.market ?? "listed") {
     if (!data) return;
     setBusy(true);
     setRefineError(null);
     try {
-      const args = { area: data.query.area, intent: data.intent, criteria: ledger.map(toInput) };
+      const args = { area: data.query.area, intent: data.intent, criteria: ledger.map(toInput), market };
       const { data: next, text } = await bridge.callTool<SearchResult>("search_homes", args);
       if (!next || next.error) throw new Error(next?.error ?? "No result");
       setHistory((h) => [...h, data]);
@@ -222,12 +227,20 @@ function Widget() {
   if (!data) return <div class="empty">Checking homes against your criteria…</div>;
   if (data.error) return <div class="empty error">{data.error}</div>;
   const expanded = mode === "fullscreen";
+  const all = data.query.market === "all";
   const kind = data.intent === "rent" ? "rentals" : "homes for sale";
+  const off = data.source.offMarket;
   return (
     <div class={`wrap${busy ? " busy" : ""}`}>
       <div class="top">
         <div class="summary">
-          <strong>{data.totals.matches.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} in {data.areaLabel} fit your must-haves
+          <strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} in {data.areaLabel} meet every must-have
+          {data.totals.matches > data.totals.confirmed && <span class="unv-count">, plus {(data.totals.matches - data.totals.confirmed).toLocaleString()} with one we couldn't verify</span>}
+          <label class="market-toggle">
+            <input type="checkbox" checked={all} disabled={busy}
+              onChange={() => void rerun(data.ledger, all ? "showing listed homes only" : "including homes not on the market", all ? "listed" : "all")} />
+            Include homes that aren't on the market
+          </label>
           {data.source.truncated && <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>}
         </div>
         <div class="actions">
@@ -246,6 +259,21 @@ function Widget() {
         <section class="near-wrap">
           <h3>Almost: {data.totals.nearMisses.toLocaleString()} miss just one must-have</h3>
           <Cards key={`n-${history.length}`} homes={data.nearMisses} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />
+        </section>
+      )}
+      {all && data.totals.offMarket && (
+        <section class="near-wrap off-wrap">
+          <h3>Not on the market: {data.totals.offMarket.confirmed.toLocaleString()} fit every must-have
+            {data.totals.offMarket.matches > data.totals.offMarket.confirmed && <span class="unv-count">, {(data.totals.offMarket.matches - data.totals.offMarket.confirmed).toLocaleString()} more might</span>}
+          </h3>
+          <p class="section-note">
+            From public records. You can't buy or rent these today, but they fit; worth watching or approaching the owner.
+            {" "}Prices are automated estimates, not asking prices; homes without one can't be checked against a budget.
+            {off?.truncated ? ` Checked ${off.count.toLocaleString()} of ${off.totalAvailable.toLocaleString()} homes on record here; narrow to a ZIP or a smaller radius to see them all.` : ""}
+          </p>
+          {data.offMarket.length > 0
+            ? <Cards key={`o-${history.length}`} homes={data.offMarket} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />
+            : <div class="empty">None of the homes on record here fit every must-have.</div>}
         </section>
       )}
     </div>

@@ -15,4 +15,12 @@ export const config = {
   enrichBudgetMs: Number(process.env.ENRICH_BUDGET_MS ?? 20_000),
   /** Max new RentCast property-record lookups (garage, pool, stories) per search. */
   recordBudget: Number(process.env.RENTCAST_RECORD_BUDGET ?? 30),
+  /** Property-record pages (500 homes, 1 request each) per area for homes that aren't listed. */
+  recordPages: Math.max(1, Number(process.env.RENTCAST_RECORD_PAGES ?? 2)),
+  /** Max new value/rent estimates (1 request each) per search, for unlisted homes on screen. */
+  estimateBudget: Number(process.env.RENTCAST_ESTIMATE_BUDGET ?? 10),
+  /** RentCast plan allowance per billing period; the meter warns as usage approaches it. */
+  rentcastMonthlyCap: Number(process.env.RENTCAST_MONTHLY_CAP ?? 1000),
+  /** Day of the month the RentCast billing cycle starts (UTC). */
+  rentcastCycleDay: Math.min(28, Math.max(1, Number(process.env.RENTCAST_CYCLE_DAY ?? 1))),
 };

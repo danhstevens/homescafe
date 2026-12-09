@@ -51,6 +51,21 @@ function localDb(): Database | null {
   return local;
 }
 
+/** Bounding box of the local extract, so areas outside it (e.g. a one-state test file) fall back to live Overpass. */
+let coverage: BBox | null | undefined;
+function localCovers(b: BBox): boolean {
+  const db = localDb();
+  if (!db) return false;
+  if (coverage === undefined) {
+    const r = db.query<{ a: number | null; b: number; c: number; d: number }, []>(
+      "SELECT min(min_lat) a, max(max_lat) b, min(min_lng) c, max(max_lng) d FROM places_box",
+    ).get();
+    coverage = r?.a == null ? null : { minLat: r.a, maxLat: r.b, minLng: r.c, maxLng: r.d };
+    console.log(`places: local extract covers ${JSON.stringify(coverage)}`);
+  }
+  return !!coverage && b.minLat >= coverage.minLat && b.maxLat <= coverage.maxLat && b.minLng >= coverage.minLng && b.maxLng <= coverage.maxLng;
+}
+
 function localItems(cat: PlaceCategory, b: BBox): Item[] {
   return localDb()!.query<{ name: string; min_lat: number; max_lat: number; min_lng: number; max_lng: number }, [string, number, number, number, number]>(
     `SELECT p.name, b.min_lat, b.max_lat, b.min_lng, b.max_lng FROM places_box b JOIN places p ON p.id = b.id
@@ -115,15 +130,6 @@ function loadTile(cat: PlaceCategory, key: string, b: BBox): Promise<Item[]> {
 
 export type NearestPlace = { name: string; meters: number } | null;
 
-/** True when every tile this lookup needs is already cached. */
-export function placesCached(points: LatLng[], cat: PlaceCategory, maxMeters: number): boolean {
-  const bb = bboxOf(points);
-  if (!bb || localDb()) return true;
-  return tilesFor(expand(bb, maxMeters), TILE).every((t) => cacheGet("places", `${cat}|${t.key}`));
-}
-
-/** "OpenStreetMap" either way; kept separate so evidence can name the snapshot if needed. */
-export const placesSource = () => (localDb() ? "OpenStreetMap" : "OpenStreetMap (live)");
 
 /**
  * Nearest mapped place of a category to each point, straight-line, searching up to
@@ -133,7 +139,7 @@ export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMet
   const bb = bboxOf(points);
   if (!bb) return [];
   const area = expand(bb, maxMeters);
-  const tiles = localDb() ? [localItems(cat, area)] : await Promise.all(tilesFor(area, TILE).map((t) => loadTile(cat, t.key, t.bbox)));
+  const tiles = localCovers(area) ? [localItems(cat, area)] : await Promise.all(tilesFor(area, TILE).map((t) => loadTile(cat, t.key, t.bbox)));
   const cell = 0.02;
   const index = new GridIndex<Item>(cell);
   for (const it of tiles.flat()) index.add(it.bbox, it);

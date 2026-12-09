@@ -3,7 +3,7 @@ import { DEMO } from "../scripts/demo.ts";
 
 /**
  * Dev only: the widget outside ChatGPT, with a stand-in `window.openai` that
- * calls this server's /mcp endpoint. Runs the demo search on load, so edits and
+ * calls this server's /mcp endpoint. Runs the demo search on load (or ?args=<json>), so edits and
  * relaxations in the widget exercise the real tool.
  */
 const harness = (args: unknown) => `<script>
@@ -31,7 +31,8 @@ const harness = (args: unknown) => `<script>
       window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { displayMode: mode } } }));
     },
   };
-  callTool("search_homes", ${JSON.stringify(args)}).then((r) => {
+  const override = new URLSearchParams(location.search).get("args");
+  callTool("search_homes", override ? JSON.parse(override) : ${JSON.stringify(args)}).then((r) => {
     window.openai.toolOutput = r.structuredContent;
     window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals: { toolOutput: r.structuredContent } } }));
   });

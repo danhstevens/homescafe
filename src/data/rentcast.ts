@@ -1,5 +1,7 @@
 import { config } from "../config.ts";
 import { cached, cacheGet, cachePut, HOUR } from "../cache.ts";
+import { RentCastError } from "./rentcast-error.ts";
+import { rentcastFetch } from "./quota.ts";
 
 /** Listing fields we use from RentCast (sale and long-term rental share a shape). */
 export type Listing = {
@@ -29,7 +31,15 @@ export type Listing = {
   mlsName?: string;
   mlsNumber?: string;
   history?: Record<string, { event?: string; price?: number; listingType?: string; listedDate?: string; removedDate?: string | null; daysOnMarket?: number }>;
+  /** Set for homes from property records that aren't listed (market: "all"). */
+  offMarket?: boolean;
+  lastSalePrice?: number;
+  lastSaleDate?: string;
+  /** Automated value (buy) or rent (rent) estimate, for homes that aren't listed. */
+  estimate?: Estimate;
 };
+
+export type Estimate = { value: number; low?: number; high?: number };
 
 export type Intent = "buy" | "rent";
 
@@ -44,15 +54,12 @@ export type Prefilter = {
   priceMin?: number;
   bedroomsMin?: number;
   propertyTypes?: string[];
+  /** Extra ranges, used only for property-record searches (market "all"). */
+  ranges?: Partial<Record<"squareFootage" | "yearBuilt" | "lotSize" | "bathrooms", [number | undefined, number | undefined]>>;
 };
 
-export class RentCastError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message);
-  }
-}
+export { RentCastError };
 
-const BASE = "https://api.rentcast.io/v1";
 const PAGE = 500;
 
 function range(min?: number, max?: number): string | undefined {
@@ -68,8 +75,8 @@ export function areaKey(area: Area): string {
   }
 }
 
-function buildParams(area: Area, pre: Prefilter): URLSearchParams {
-  const p = new URLSearchParams({ status: "Active", limit: String(PAGE) });
+/** Area query params shared by listing and property-record searches. */
+export function areaParams(area: Area, p: URLSearchParams): URLSearchParams {
   if (area.kind === "city") {
     // RentCast city/state are case-sensitive: "Denver", "CO".
     p.set("city", area.city.replace(/\b\w/g, (c) => c.toUpperCase()));
@@ -81,6 +88,11 @@ function buildParams(area: Area, pre: Prefilter): URLSearchParams {
     p.set("longitude", String(area.longitude));
     p.set("radius", String(Math.min(area.radiusMiles, 100)));
   }
+  return p;
+}
+
+function buildParams(area: Area, pre: Prefilter): URLSearchParams {
+  const p = areaParams(area, new URLSearchParams({ status: "Active", limit: String(PAGE) }));
   const price = range(pre.priceMin, pre.priceMax);
   if (price) p.set("price", price);
   if (pre.bedroomsMin != null) p.set("bedrooms", `${pre.bedroomsMin}:*`);
@@ -89,14 +101,8 @@ function buildParams(area: Area, pre: Prefilter): URLSearchParams {
 }
 
 async function fetchPage(intent: Intent, params: URLSearchParams): Promise<{ rows: Listing[]; total?: number }> {
-  if (!config.rentcastKey) throw new RentCastError("RENTCAST_API_KEY is not set on the server");
-  if (config.cacheOnly) throw new RentCastError("Server is in cache-only mode and this search is not cached");
   const path = intent === "buy" ? "/listings/sale" : "/listings/rental/long-term";
-  console.log(`rentcast GET ${path} ${params.get("offset") ?? "0"}`);
-  const res = await fetch(`${BASE}${path}?${params}`, {
-    headers: { "X-Api-Key": config.rentcastKey, Accept: "application/json" },
-    signal: AbortSignal.timeout(20_000),
-  });
+  const res = await rentcastFetch(`${path}?${params}`);
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new RentCastError(`RentCast ${res.status}: ${body.slice(0, 200)}`, res.status);

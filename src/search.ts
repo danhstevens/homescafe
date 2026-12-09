@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { config } from "./config.ts";
-import { mapLimit } from "./cache.ts";
-import { getListings, RentCastError, type Area, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
+import { cacheGet, cachePut, DAY, mapLimit } from "./cache.ts";
+import { rememberHome } from "./details.ts";
+import { getListings, RentCastError, type Area, type Estimate, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
 import { getRecord } from "./data/records.ts";
+import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
 import { bboxOf, center, type LatLng } from "./geo.ts";
@@ -24,6 +26,8 @@ export const SearchInput = {
   area: AreaInput,
   intent: z.enum(["buy", "rent"]).default("buy"),
   criteria: z.array(CriterionInput).max(25).default([]),
+  market: z.enum(["listed", "all"]).default("listed")
+    .describe('"listed" = homes currently for sale/rent. "all" = also homes not on the market (public records), for "doesn\'t have to be for sale", "off-market", "every home that fits". Areas hold thousands of homes on record and each search sees up to 1,000, so prefer a ZIP or a 1-3 mile radius.'),
 };
 const SearchInputObject = z.object(SearchInput);
 export type SearchArgs = z.infer<typeof SearchInputObject>;
@@ -61,6 +65,15 @@ function prefilterFor(ledger: Criterion[]): { need: Prefilter; want: Prefilter }
     if (field === "price" && op === "<=") { need.priceMax = value; want.priceMax = Math.round(value * 1.2); }
     if (field === "price" && op === ">=") { need.priceMin = value; want.priceMin = Math.round(value * 0.8); }
     if (field === "bedrooms" && op === ">=") { need.bedroomsMin = value; want.bedroomsMin = Math.max(0, value - 1); }
+    // Property records come 500 at a time from areas with thousands of homes, so
+    // narrowing them server-side (with a margin for near misses) decides which we see.
+    if (field === "squareFootage" || field === "yearBuilt" || field === "lotSize" || field === "bathrooms") {
+      const r = (want.ranges ??= {});
+      const [lo, hi] = r[field] ?? [undefined, undefined];
+      const margin = field === "yearBuilt" ? 5 : field === "bathrooms" ? 0.5 : Math.round(value * 0.1);
+      if (op === ">=") r[field] = [Math.max(0, value - margin), hi];
+      if (op === "<=") r[field] = [lo, value + margin];
+    }
   }
   return { need, want };
 }
@@ -94,6 +107,10 @@ export type HomeCard = {
   hoaFee?: number;
   daysOnMarket?: number;
   listingType?: string;
+  /** Not on the market: from public records (market "all"). */
+  offMarket?: boolean;
+  estimate?: Estimate;
+  lastSale?: { price: number; date: string };
   fit: number;
   receipts: Receipt[];
   links: { label: string; href: string }[];
@@ -107,16 +124,27 @@ export type Anchor = { criterionId: string; label: string; lat: number; lng: num
 export type SearchResult = {
   view: "results";
   /** Echo of the inputs, so the widget can re-run the search with edits. */
-  query: { area: z.infer<typeof AreaInput>; intent: Intent; criteria: CriterionInput[] };
+  query: { area: z.infer<typeof AreaInput>; intent: Intent; criteria: CriterionInput[]; market?: "listed" | "all" };
   intent: Intent;
   areaLabel: string;
   ledger: Criterion[];
-  totals: { inArea: number; matches: number; nearMisses: number };
+  /** matches = no hard filter missed; confirmed = every hard filter verified as met. */
+  totals: {
+    inArea: number; matches: number; confirmed: number; nearMisses: number;
+    /** market "all": the same counts for homes that aren't on the market. */
+    offMarket?: { inArea: number; matches: number; confirmed: number };
+  };
   results: HomeCard[];
   nearMisses: HomeCard[];
+  /** market "all": best-fitting homes that aren't on the market. */
+  offMarket: HomeCard[];
   relaxations: Relaxation[];
   anchors: Anchor[];
-  source: { listingsFetchedAt: number; truncated: boolean; totalAvailable: number };
+  source: {
+    listingsFetchedAt: number; truncated: boolean; totalAvailable: number;
+    /** market "all": homes from public records that aren't listed. */
+    offMarket?: { count: number; totalAvailable: number; truncated: boolean };
+  };
   error?: string;
 };
 
@@ -130,6 +158,8 @@ function toCard(e: Evaluated, nearMiss?: NearMiss): HomeCard {
     price: l.price, bedrooms: l.bedrooms, bathrooms: l.bathrooms,
     squareFootage: l.squareFootage, lotSize: l.lotSize, yearBuilt: l.yearBuilt,
     propertyType: l.propertyType, hoaFee: l.hoa?.fee, daysOnMarket: l.daysOnMarket, listingType: l.listingType,
+    offMarket: l.offMarket, estimate: l.estimate,
+    lastSale: l.lastSalePrice && l.lastSaleDate ? { price: l.lastSalePrice, date: l.lastSaleDate.slice(0, 10) } : undefined,
     fit: e.score,
     receipts: e.receipts,
     links: portalLinks(l),
@@ -140,20 +170,50 @@ function toCard(e: Evaluated, nearMiss?: NearMiss): HomeCard {
 
 const MAX_RESULTS = 25;
 const MAX_NEAR = 6;
+const MAX_OFF = 12;
+
+/**
+ * Homes on screen: listed matches and near misses, plus (market "all") the best
+ * unlisted matches, which get their own section rather than competing with homes
+ * you can buy or rent today.
+ */
+function shownRows(evaluated: Evaluated[], ledger: Criterion[]): Evaluated[] {
+  const listed = evaluated.filter((e) => !e.listing.offMarket);
+  const off = evaluated.filter((e) => e.listing.offMarket && e.misses.length === 0);
+  return [
+    ...rank(listed.filter((e) => e.misses.length === 0)).slice(0, MAX_RESULTS),
+    ...nearMissRows(listed, ledger).slice(0, MAX_NEAR),
+    ...rank(off).slice(0, MAX_OFF),
+  ];
+}
 
 export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   const area = toArea(args.area);
   const ledger = normalizeLedger(args.criteria);
   const { need, want } = prefilterFor(ledger);
   const { listings, fetchedAt, truncated, totalAvailable, pre } = await getListings(args.intent, area, need, want);
-  const source = { listingsFetchedAt: fetchedAt, truncated, totalAvailable };
-  const query = { area: args.area, intent: args.intent, criteria: args.criteria };
+  const source: SearchResult["source"] = { listingsFetchedAt: fetchedAt, truncated, totalAvailable };
+  const query = { area: args.area, intent: args.intent, criteria: args.criteria, market: args.market };
   const ctx: Context = { records: new Map() };
   const anchors: Anchor[] = [];
 
+  // market "all": every home in the area from public records, not just what's listed.
+  // Records carry garage/pool/stories, so record checks are free for all of them.
+  const offMarket: Listing[] = [];
+  if (args.market === "all") {
+    const props = await getProperties(area, want);
+    const listed = new Set(listings.map((l) => l.id));
+    for (const rec of props.records) {
+      ctx.records!.set(rec.id, rec);
+      if (!listed.has(rec.id)) offMarket.push(recordToHome(rec));
+    }
+    source.offMarket = { count: offMarket.length, totalAvailable: props.totalAvailable, truncated: props.truncated };
+  }
+  const homes = [...listings, ...offMarket];
+
   // Computed checks only matter for homes within one miss of matching.
   if (needsEnrichment(ledger)) {
-    const candidates = evaluate(listings, ledger, args.intent).filter((e) => e.misses.length <= 1).map((e) => e.listing);
+    const candidates = evaluate(homes, ledger, args.intent).filter((e) => e.misses.length <= 1).map((e) => e.listing);
     const bb = bboxOf(candidates.map((l) => ({ lat: l.latitude!, lng: l.longitude! })));
     const focus: LatLng | undefined = area.kind === "radius" ? { lat: area.latitude, lng: area.longitude } : bb && center(bb);
     const en = await enrich(candidates, ledger, focus, config.enrichBudgetMs);
@@ -168,8 +228,24 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
     }
   }
 
-  const evaluated = evaluate(listings, ledger, args.intent, ctx);
-  if (ledger.some((c) => isActive(c) && c.check.kind === "record")) await checkRecords(evaluated, ledger, args.intent, ctx);
+  const evaluated = evaluate(homes, ledger, args.intent, ctx);
+  if (ledger.some((c) => isActive(c) && c.check.kind === "record")) {
+    const records = ctx.records!;
+    await lookupShown(evaluated, ledger, args.intent, ctx, "record", config.recordBudget,
+      (l) => !records.has(l.id), async (l) => { records.set(l.id, await getRecord(l.id)); });
+  }
+  // Unlisted homes have no asking price; estimate it for the ones on screen when price matters.
+  if (offMarket.length && ledger.some((c) => isActive(c) && c.check.kind === "field" && (c.check.field === "price" || c.check.field === "pricePerSqft"))) {
+    await lookupShown(evaluated, ledger, args.intent, ctx, "estimate", config.estimateBudget,
+      (l) => !!l.offMarket && l.estimate === undefined, async (l) => { l.estimate = (await getEstimate(l, args.intent)) ?? undefined; });
+  }
+
+  // Remember what's on screen (and its record) so get_home_details costs nothing for it.
+  for (const e of shownRows(evaluated, ledger)) {
+    rememberHome(args.intent, e.listing);
+    const rec = ctx.records?.get(e.listing.id);
+    if (rec && !cacheGet("record", e.listing.id)) cachePut("record", e.listing.id, rec, 30 * DAY);
+  }
 
   const result = buildResult(evaluated, ledger, args.intent, areaLabel(area), source, narrowedBy(ledger, pre), query);
   result.anchors = anchors;
@@ -177,26 +253,29 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
 }
 
 /**
- * Looks up public records (garage, pool, stories) for the homes we're about to show,
- * re-checks them, and repeats once if records knocked some out. Bounded by a budget.
+ * Per-home lookups (public records, value estimates) cost one request each, so
+ * they run only for the homes we're about to show. Re-checks those homes and
+ * repeats once if the new facts knocked some out. Bounded by a budget.
  */
-async function checkRecords(evaluated: Evaluated[], ledger: Criterion[], intent: Intent, ctx: Context) {
-  const records = ctx.records!;
+async function lookupShown(
+  evaluated: Evaluated[], ledger: Criterion[], intent: Intent, ctx: Context, what: string, budget: number,
+  needs: (l: Listing) => boolean, fetch: (l: Listing) => Promise<void>,
+) {
   const index = new Map(evaluated.map((e, i) => [e.listing.id, i]));
-  let budget = config.recordBudget;
+  const tried = new Set<string>();
   for (let round = 0; round < 2 && budget > 0; round++) {
-    const shown = [...rank(evaluated.filter((e) => e.misses.length === 0)).slice(0, MAX_RESULTS), ...nearMissRows(evaluated, ledger).slice(0, MAX_NEAR)];
-    const want = shown.map((e) => e.listing).filter((l) => !records.has(l.id)).slice(0, budget);
+    const want = shownRows(evaluated, ledger).map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, budget);
     if (!want.length) break;
     budget -= want.length;
     let failed = false;
     await mapLimit(want, 5, async (l) => {
+      tried.add(l.id);
       if (failed) return;
       try {
-        records.set(l.id, await getRecord(l.id));
+        await fetch(l);
       } catch (err) {
         failed = true;
-        console.error("record lookup failed:", err instanceof Error ? err.message : err);
+        console.error(`${what} lookup failed:`, err instanceof Error ? err.message : err);
       }
     });
     for (const l of want) evaluated[index.get(l.id)!] = evaluateOne(l, ledger, intent, ctx);
@@ -234,6 +313,11 @@ export function buildResult(
   evaluated: Evaluated[], ledger: Criterion[], intent: Intent, label: string,
   source: SearchResult["source"], narrowedBy: Set<string> = new Set(), query?: SearchResult["query"],
 ): SearchResult {
+  // Unlisted homes (market "all") get their own section; counts, near misses and
+  // relaxations describe homes you can act on today.
+  const off = rank(evaluated.filter((e) => e.listing.offMarket && e.misses.length === 0));
+  const confirmed = (rows: Evaluated[]) => rows.filter((e) => e.unverified.length === 0).length;
+  evaluated = evaluated.filter((e) => !e.listing.offMarket);
   const matches = rank(evaluated.filter((e) => e.misses.length === 0));
   const near = nearMissRows(evaluated, ledger);
   const byId = new Map(ledger.map((c) => [c.id, c]));
@@ -243,13 +327,17 @@ export function buildResult(
     intent,
     areaLabel: label,
     ledger,
-    totals: { inArea: evaluated.length, matches: matches.length, nearMisses: near.length },
+    totals: {
+      inArea: evaluated.length, matches: matches.length, confirmed: confirmed(matches), nearMisses: near.length,
+      ...(source.offMarket ? { offMarket: { inArea: source.offMarket.count, matches: off.length, confirmed: confirmed(off) } } : {}),
+    },
     results: matches.slice(0, MAX_RESULTS).map((e) => toCard(e)),
     nearMisses: near.slice(0, MAX_NEAR).map((e) => {
       const c = byId.get(e.misses[0]!)!;
       const r = e.receipts.find((x) => x.criterionId === c.id);
       return toCard(e, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) });
     }),
+    offMarket: off.slice(0, MAX_OFF).map((e) => toCard(e)),
     relaxations: relaxations(evaluated, ledger, intent, narrowedBy),
     anchors: [],
     source,
@@ -261,9 +349,16 @@ export function summarize(r: SearchResult): string {
   const lines: string[] = [];
   const price = (n?: number) => (n == null ? "price n/a" : r.intent === "rent" ? `$${n.toLocaleString()}/mo` : `$${n.toLocaleString()}`);
   const byId = new Map(r.ledger.map((c) => [c.id, c]));
-  const facts = (h: HomeCard) => [price(h.price), h.bedrooms != null ? `${h.bedrooms}bd` : null, h.bathrooms != null ? `${h.bathrooms}ba` : null, h.squareFootage ? `${h.squareFootage.toLocaleString()} sqft` : null, h.yearBuilt ? `built ${h.yearBuilt}` : null].filter(Boolean).join(", ");
+  const priceOf = (h: HomeCard) => !h.offMarket ? price(h.price)
+    : h.estimate ? `NOT ON THE MARKET, est. ${price(h.estimate.value)} (automated estimate)`
+    : `NOT ON THE MARKET${h.lastSale ? `, last sold ${price(h.lastSale.price)} in ${h.lastSale.date.slice(0, 4)}` : ""}`;
+  const facts = (h: HomeCard) => [priceOf(h), h.bedrooms != null ? `${h.bedrooms}bd` : null, h.bathrooms != null ? `${h.bathrooms}ba` : null, h.squareFootage ? `${h.squareFootage.toLocaleString()} sqft` : null, h.yearBuilt ? `built ${h.yearBuilt}` : null].filter(Boolean).join(", ");
 
-  lines.push(`${r.totals.matches} of ${r.totals.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} in ${r.areaLabel} pass every hard filter; ${r.totals.nearMisses} more miss exactly one.`);
+  const off = r.source.offMarket;
+  const unv = r.totals.matches - r.totals.confirmed;
+  lines.push(`${r.totals.matches} of ${r.totals.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} in ${r.areaLabel} miss no hard filter: ${r.totals.confirmed} confirmed on every one${unv ? `, ${unv} with at least one we couldn't verify (unknown is not a pass; say so)` : ""}. ${r.totals.nearMisses} more miss exactly one.`);
+  const ot = r.totals.offMarket;
+  if (ot) lines.push(`Also ${ot.matches} of ${ot.inArea} homes NOT ON THE MARKET (public records) miss no hard filter, ${ot.confirmed} confirmed on every one; see the not-on-the-market list below.`);
   lines.push("Criteria ledger as interpreted (tier/mode | how it's checked):");
   for (const c of r.ledger) {
     if (c.declined) { lines.push(`- DECLINED "${c.label}": ${c.note} Tell the user this plainly.`); continue; }
@@ -284,10 +379,19 @@ export function summarize(r: SearchResult): string {
     lines.push("Near misses (each misses exactly one hard filter):");
     for (const h of r.nearMisses) lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}; misses "${h.nearMiss!.label}": ${h.nearMiss!.gap ?? h.nearMiss!.evidence}`);
   }
+  if (r.offMarket.length) {
+    lines.push("Not on the market (public records; can't be bought or rented today, but fit and could be watched or approached; an estimate is never an asking price):");
+    r.offMarket.slice(0, 8).forEach((h) => {
+      const ev = h.receipts.filter((x) => { const c = byId.get(x.criterionId); return c && !c.declined && c.check.kind !== "other"; })
+        .filter((x) => x.status !== "met" || byId.get(x.criterionId)!.check.kind !== "field").map((x) => `${byId.get(x.criterionId)!.label}: ${x.status} (${x.evidence})`);
+      lines.push(`- ${h.address}, ${h.city ?? ""} (id ${h.id}): ${facts(h)}${ev.length ? `; ${ev.join("; ")}` : ""}`);
+    });
+  }
   if (r.relaxations.length) {
     lines.push("What would open this up (real counts from this search):");
     for (const x of r.relaxations) lines.push(`- ${x.label}: +${x.adds}${x.atLeast ? " or more" : ""} homes`);
   }
+  if (off?.truncated) lines.push(`Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
   if (r.source.truncated) lines.push(`Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
   lines.push("The widget shows all of this with photos and lets the user edit criteria. Keep your reply short: highlight 2-3 homes and the most useful relaxation, and mention any declined or unverifiable criteria.");
   return lines.join("\n");
@@ -299,8 +403,8 @@ export function errorResult(err: unknown, args: Partial<SearchArgs>): SearchResu
     : "Something went wrong running this search.";
   return {
     view: "results", query: { area: args.area ?? {}, intent: args.intent ?? "buy", criteria: args.criteria ?? [] },
-    intent: args.intent ?? "buy", areaLabel: "", ledger: [], totals: { inArea: 0, matches: 0, nearMisses: 0 },
-    results: [], nearMisses: [], relaxations: [], anchors: [],
+    intent: args.intent ?? "buy", areaLabel: "", ledger: [], totals: { inArea: 0, matches: 0, confirmed: 0, nearMisses: 0 },
+    results: [], nearMisses: [], offMarket: [], relaxations: [], anchors: [],
     source: { listingsFetchedAt: 0, truncated: false, totalAvailable: 0 }, error: msg,
   };
 }

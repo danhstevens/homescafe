@@ -13,6 +13,8 @@ Environment=NODE_ENV=production
 Environment=PORT=8787
 Environment=CACHE_PATH=/opt/homescafe/data/cache.sqlite
 Environment=PLACES_PATH=/opt/homescafe/data/places.sqlite
+Environment=RENTCAST_MONTHLY_CAP=1000
+Environment=RENTCAST_CYCLE_DAY=8
 Environment=PUBLIC_URL=https://__DOMAIN__
 ExecStart=/usr/local/bin/bun src/server.ts
 Restart=always

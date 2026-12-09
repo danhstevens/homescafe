@@ -1,6 +1,6 @@
-import { config } from "../config.ts";
 import { cached, DAY } from "../cache.ts";
-import { RentCastError } from "./rentcast.ts";
+import { RentCastError } from "./rentcast-error.ts";
+import { rentcastFetch } from "./quota.ts";
 
 /**
  * Public property records via RentCast (one request per home, cached 30 days).
@@ -9,6 +9,22 @@ import { RentCastError } from "./rentcast.ts";
  */
 export type PropertyRecord = {
   id: string;
+  formattedAddress?: string;
+  addressLine1?: string;
+  addressLine2?: string | null;
+  city?: string;
+  state?: string;
+  zipCode?: string;
+  county?: string;
+  latitude?: number;
+  longitude?: number;
+  propertyType?: string;
+  bedrooms?: number;
+  bathrooms?: number;
+  squareFootage?: number;
+  lotSize?: number;
+  yearBuilt?: number;
+  hoa?: { fee?: number };
   subdivision?: string;
   zoning?: string;
   lastSaleDate?: string;
@@ -30,6 +46,8 @@ export type PropertyRecord = {
     exteriorType?: string;
     roofType?: string;
     viewType?: string;
+    architectureType?: string;
+    roomCount?: number;
     unitCount?: number;
   };
   taxAssessments?: Record<string, { year: number; value?: number; land?: number; improvements?: number }>;
@@ -39,18 +57,15 @@ export type PropertyRecord = {
 /** Returns null when RentCast has no record for this id (cached so we don't ask twice). */
 export async function getRecord(id: string): Promise<PropertyRecord | null> {
   return cached("record", id, 30 * DAY, async () => {
-    if (!config.rentcastKey) throw new RentCastError("RENTCAST_API_KEY is not set on the server");
-    if (config.cacheOnly) throw new RentCastError("cache-only mode");
-    console.log(`rentcast GET /properties/${id}`);
-    const res = await fetch(`https://api.rentcast.io/v1/properties/${encodeURIComponent(id)}`, {
-      headers: { "X-Api-Key": config.rentcastKey, Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
-    });
+    const res = await rentcastFetch(`/properties/${encodeURIComponent(id)}`, { timeoutMs: 15_000 });
     if (res.status === 404) return null;
     if (!res.ok) throw new RentCastError(`RentCast ${res.status}`, res.status);
-    const r = (await res.json()) as PropertyRecord & { owner?: unknown; ownerOccupied?: unknown; history?: unknown; legalDescription?: unknown };
-    // Keep only what we use; never store owner names.
-    const { owner: _o, ownerOccupied: _oo, history: _h, legalDescription: _l, ...rest } = r;
-    return rest;
+    return sanitize(await res.json());
   });
+}
+
+/** Keep only what we use; never store owner names or mailing addresses. */
+export function sanitize(raw: unknown): PropertyRecord {
+  const { owner: _o, ownerOccupied: _oo, history: _h, legalDescription: _l, assessorID: _a, ...rest } = raw as PropertyRecord & Record<string, unknown>;
+  return rest as PropertyRecord;
 }

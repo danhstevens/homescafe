@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { config } from "./config.ts";
 import { errorResult, runSearch, SearchInput, summarize, type SearchArgs } from "./search.ts";
 import { widgetHtml } from "./widget.ts";
+import { DetailsInput, detailsText, homeDetails, type DetailsArgs } from "./details.ts";
 
 export const WIDGET_URI = "ui://widget/homescafe-v1.html";
 const WIDGET_MIME = "text/html;profile=mcp-app";
@@ -9,7 +10,7 @@ const WIDGET_MIME = "text/html;profile=mcp-app";
 // The first 512 characters matter most: ledger rules and fair housing.
 const INSTRUCTIONS = `HomesCafe finds US homes (for sale or rent) by any criteria. Turn the user's words into a criteria ledger: one entry per thing they asked for; never drop one. mode=filter only for must/at least/no more than/under; otherwise preference. Fair housing: never pass criteria about who lives somewhere (race, religion, national origin, sex, disability, familial status, source of income); say you can't, and offer lawful objective criteria (a specific place, parks, schools).
 
-If the user hasn't named an area, ask for one (city + state, ZIP, or a point and radius) before searching. Call search_homes once per new search. The widget lets the user edit criteria and apply relaxations themselves; answer follow-up questions from the latest tool result instead of searching again. Never invent facts about a home that aren't in the result; say a criterion is unknown when the receipt says unknown.`;
+If the user hasn't named an area, ask for one (city + state, ZIP, or a point and radius) before searching. Call search_homes once per new search; use market "all" when they're open to homes that aren't for sale. The widget lets the user edit criteria and apply relaxations themselves; answer follow-up questions from the latest tool result instead of searching again, and use get_home_details for "tell me more" about one home. Never invent facts about a home that aren't in a result; say a criterion is unknown when the receipt says unknown, and never present an estimate as an asking price.`;
 
 const SEARCH_DESCRIPTION = `Search active US listings (buy or rent) in an area and check each home against a criteria ledger. Returns ranked homes with per-criterion receipts (met / missed / unknown, with evidence and source), near misses that miss exactly one hard filter, and relaxations with real counts.
 
@@ -25,7 +26,16 @@ Build one criterion per thing the user asked for, using their words for "label".
 mode: "filter" only for hard language (must, at least, no more than, under, max); otherwise "preference" with weight 1-5 for emphasis.`;
 
 export function createServer() {
-  const server = new McpServer({ name: "homescafe", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({
+    name: "homescafe",
+    title: "HomesCafe",
+    version: "0.3.0",
+    websiteUrl: "https://github.com/danhstevens/homescafe",
+    icons: [
+      { src: `${config.publicUrl}/icon.png`, mimeType: "image/png", sizes: ["512x512"] },
+      { src: `${config.publicUrl}/icon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+    ],
+  }, { instructions: INSTRUCTIONS });
 
   server.registerResource(
     "homescafe-widget",
@@ -39,6 +49,7 @@ export function createServer() {
         _meta: {
           ui: {
             prefersBorder: true,
+            domain: config.publicUrl,
             csp: { connectDomains: [], resourceDomains: [config.publicUrl] },
           },
           "openai/widgetDescription": "Shows the criteria ledger, ranked homes with photos and fit receipts, near misses, and one-tap relaxations. The user can switch criteria between must-have and nice-to-have, remove them, and re-run the search here.",
@@ -71,6 +82,29 @@ export function createServer() {
         console.error("search_homes failed:", err);
         const result = errorResult(err, args as SearchArgs);
         return { structuredContent: result, content: [{ type: "text", text: result.error! }], isError: true };
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_home_details",
+    {
+      title: "Get home details",
+      description: "Everything known about one home from search_homes results, by its id: listing price and history, public-record features (garage, pool, stories, heating/cooling, roof), last sale, property tax, nearby places (grocery, parks, schools, transit, trailheads), flood zone and distance to major roads. Use for \"tell me more about this one\" or questions a search result doesn't answer. Anything not returned is unknown; don't fill it in.",
+      inputSchema: DetailsInput,
+      annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true },
+      _meta: {
+        "openai/toolInvocation/invoking": "Pulling up the home's details",
+        "openai/toolInvocation/invoked": "Home details ready",
+      },
+    },
+    async (args) => {
+      try {
+        const d = await homeDetails(args as DetailsArgs);
+        return { structuredContent: d, content: [{ type: "text", text: detailsText(d) }], isError: Boolean(d.error) };
+      } catch (err) {
+        console.error("get_home_details failed:", err);
+        return { content: [{ type: "text", text: "Couldn't load this home's details right now." }], isError: true };
       }
     },
   );

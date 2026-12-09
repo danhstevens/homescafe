@@ -3,7 +3,9 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { config } from "./config.ts";
 import { createServer } from "./mcp.ts";
 import { widgetHtml } from "./widget.ts";
+import { rentcastUsage } from "./data/quota.ts";
 import { handleImage } from "./data/imagery.ts";
+import { privacyPage, termsPage } from "./pages.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -35,7 +37,11 @@ const httpServer = Bun.serve({
   port: config.port,
   idleTimeout: 120,
   routes: {
-    "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), streetView: Boolean(config.googleKey), places: existsSync(config.placesPath), cacheOnly: config.cacheOnly }),
+    "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), streetView: Boolean(config.googleKey), places: existsSync(config.placesPath), cacheOnly: config.cacheOnly, rentcastBudget: rentcastUsage() }),
+    "/privacy": privacyPage,
+    "/terms": termsPage,
+    "/icon.svg": () => new Response(Bun.file("plugin/assets/icon.svg"), { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }),
+    "/icon.png": () => new Response(Bun.file("plugin/assets/icon.png"), { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } }),
     // Dev convenience: view the bare widget in a browser.
     "/widget-preview": async () => new Response(await widgetHtml(), { headers: { "Content-Type": "text/html" } }),
     // Dev only: widget + fake host running the demo search against this server.
