@@ -404,7 +404,7 @@ export function summarize(r: SearchResult): string {
   }
   if (off?.truncated) lines.push(`Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
   if (r.source.truncated) lines.push(`Coverage: checked ${r.totals.inArea} of ${r.source.totalAvailable} active listings in this area. Narrow the area (ZIP or radius) for full coverage.`);
-  lines.push("REPLY STYLE: the user already sees the HomesCafe widget with every home, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts), the most useful trade-off with its count, and anything declined or not yet verified. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.");
+  lines.push("REPLY STYLE: the user already sees the HomesCafe widget with every home on a map, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts), the most useful trade-off with its count, and anything declined or not yet verified. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.");
   return lines.join("\n");
 }
 

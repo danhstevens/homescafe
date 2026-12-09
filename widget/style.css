@@ -91,3 +91,67 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .unverified-badge { margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
 .unverified-badge::before { content: "? "; font-weight: 700; color: var(--unknown); }
 .section-note { margin: -4px 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+
+/* map */
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.list-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+@media (min-width: 900px) {
+  .split { grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); align-items: start; }
+  .split .map-col { order: 2; position: sticky; top: 8px; }
+  .split .list-col { order: 1; }
+  .split .cards { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+}
+.map-wrap { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+.map { height: 240px; width: 100%; background: var(--line); }
+.map-wrap.tall .map { height: min(72vh, 680px); }
+.leaflet-container { font: inherit; }
+.leaflet-control-attribution { font-size: 10px; }
+:root[data-theme="dark"] .leaflet-control-attribution { background: rgba(33,33,33,.8); color: #aaa; }
+:root[data-theme="dark"] .leaflet-control-attribution a { color: #ccc; }
+:root[data-theme="dark"] .leaflet-bar a { background: #2a2a2a; color: #ececec; border-color: #3a3a3a; }
+.mpin-wrap, .anchor-wrap { background: none; border: 0; }
+.mk { position: absolute; cursor: pointer; }
+.mpin {
+  display: none; position: absolute; transform: translate(-50%, calc(-100% - 5px)); white-space: nowrap;
+  padding: 2px 6px; border-radius: 7px; font-size: 11.5px; font-weight: 700; line-height: 1.3;
+  background: #138a5b; color: #fff; border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+.mpin::after {
+  content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -5px;
+  border: 5px solid transparent; border-top-color: #138a5b; border-bottom: 0;
+}
+.mdot {
+  display: block; position: absolute; width: 11px; height: 11px; transform: translate(-50%, -50%); border-radius: 50%;
+  background: #138a5b; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25);
+}
+.mk.major .mpin, .labels-all .mk .mpin, .mk.hot .mpin { display: block; }
+.mk.major .mdot, .labels-all .mk .mdot, .mk.hot .mdot { display: none; }
+.k-near .mpin, .k-near .mdot { background: #fff; color: #555; border: 1.5px dashed #777; }
+.k-near .mpin::after { border-top-color: #777; }
+.k-off .mpin, .k-off .mdot { background: #3D4A78; font-weight: 600; }
+.k-off .mpin::after { border-top-color: #3D4A78; }
+.mk.hot .mpin { transform: translate(-50%, calc(-100% - 5px)) scale(1.15); background: #1a1a1a; color: #fff; border: 1.5px solid #fff; }
+.mk.hot .mpin::after { border-top-color: #1a1a1a; }
+.anchor-pin {
+  position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%;
+  background: #1a1a1a; color: #ffd34d; display: flex; align-items: center; justify-content: center;
+  font-size: 14px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4);
+}
+.anchor-label {
+  position: absolute; transform: translate(16px, -50%); white-space: nowrap; font-size: 11.5px; font-weight: 700;
+  color: #1a1a1a; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff;
+}
+:root[data-theme="dark"] .anchor-label { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.map-radius { stroke: #1a1a1a; stroke-width: 1.5; stroke-dasharray: 5 5; fill: #1a1a1a; fill-opacity: .04; }
+:root[data-theme="dark"] .map-radius { stroke: #ddd; fill: #fff; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; font-style: normal; }
+.lg-match { background: #138a5b; }
+.lg-near { background: #fff; border: 1.5px dashed #888; }
+.lg-off { background: #3D4A78; }
+.lg-anchor { background: #1a1a1a; color: #ffd34d; font-size: 9px; line-height: 12px; text-align: center; border-radius: 50%; }
+.card { cursor: pointer; transition: box-shadow .12s, border-color .12s; }
+.card:hover { border-color: color-mix(in srgb, var(--fg) 25%, var(--line)); }
+.card.selected { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }

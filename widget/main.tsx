@@ -1,10 +1,14 @@
 import { render } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { connectBridge, type Bridge } from "./bridge.ts";
 import type { HomeCard, SearchResult } from "../src/search.ts";
 import type { Criterion, CriterionInput } from "../src/engine/ledger.ts";
 import type { Status } from "../src/engine/evaluate.ts";
 import type { Relaxation } from "../src/engine/relax.ts";
+import { HomesMap, type Pin } from "./map.tsx";
+
+type Selection = { id: string; from: "map" | "card" } | null;
+type PickProps = { selected: Selection; onPick: (id: string) => void; onHover: (id: string | null) => void };
 
 const ICON: Record<Status, string> = { met: "✓", missed: "✕", unknown: "?" };
 const INLINE_CARDS = 6;
@@ -112,8 +116,13 @@ function Photo({ home }: { home: HomeCard }) {
   );
 }
 
-function Card({ home, intent, ledger, openLink }: { home: HomeCard; intent: "buy" | "rent"; ledger: Criterion[]; openLink: (h: string) => void }) {
+function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { home: HomeCard; intent: "buy" | "rent"; ledger: Criterion[]; openLink: (h: string) => void } & PickProps) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLElement>(null);
+  const isSel = selected?.id === home.id;
+  useEffect(() => {
+    if (isSel && selected?.from === "map") ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [isSel, selected]);
   const byId = useMemo(() => new Map(ledger.map((c) => [c.id, c])), [ledger]);
   const facts = [
     home.bedrooms != null && `${home.bedrooms} bd`,
@@ -127,7 +136,9 @@ function Card({ home, intent, ledger, openLink }: { home: HomeCard; intent: "buy
   const unknown = checked.filter((r) => r.status === "unknown").length;
   const unverified = home.nearMiss ? [] : checked.filter((r) => r.status === "unknown" && byId.get(r.criterionId)?.mode === "filter").map((r) => byId.get(r.criterionId)!.label);
   return (
-    <article class={`card${home.nearMiss ? " near" : ""}`}>
+    <article ref={ref} class={`card${home.nearMiss ? " near" : ""}${isSel ? " selected" : ""}`}
+      onMouseEnter={() => onHover(home.id)} onMouseLeave={() => onHover(null)}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, a")) onPick(home.id); }}>
       <Photo home={home} />
       <div class="card-body">
         <header class="card-head">
@@ -167,12 +178,14 @@ function Card({ home, intent, ledger, openLink }: { home: HomeCard; intent: "buy
   );
 }
 
-function Cards({ homes, intent, ledger, bridge, expanded }: { homes: HomeCard[]; intent: "buy" | "rent"; ledger: Criterion[]; bridge: Bridge; expanded: boolean }) {
+function Cards({ homes, intent, ledger, bridge, expanded, ...pick }: { homes: HomeCard[]; intent: "buy" | "rent"; ledger: Criterion[]; bridge: Bridge; expanded: boolean } & PickProps) {
   const [all, setAll] = useState(false);
-  const list = all || expanded ? homes : homes.slice(0, INLINE_CARDS);
+  // A pin picked on the map opens the full list if its card is past the first few.
+  const sel = pick.selected ? homes.findIndex((h) => h.id === pick.selected!.id) : -1;
+  const list = all || expanded || sel >= INLINE_CARDS ? homes : homes.slice(0, INLINE_CARDS);
   return (
     <>
-      <div class="cards">{list.map((h) => <Card key={h.id} home={h} intent={intent} ledger={ledger} openLink={bridge.openLink} />)}</div>
+      <div class="cards">{list.map((h) => <Card key={h.id} home={h} intent={intent} ledger={ledger} openLink={bridge.openLink} {...pick} />)}</div>
       {list.length < homes.length && <button class="more" onClick={() => setAll(true)}>Show all {homes.length}</button>}
     </>
   );
@@ -187,6 +200,9 @@ function Widget() {
   const [refineError, setRefineError] = useState<string | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [mode, setMode] = useState("inline");
+  const [selected, setSelected] = useState<Selection>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const pick = { selected, onPick: (id: string) => setSelected({ id, from: "card" }), onHover: setHovered };
   const bridge = useMemo(() => connectBridge<SearchResult>({ onResult: (r) => { setData(r); setHistory([]); }, onTheme: setTheme, onDisplayMode: setMode }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
@@ -200,6 +216,7 @@ function Widget() {
       if (!next || next.error) throw new Error(next?.error ?? "No result");
       setHistory((h) => [...h, data]);
       setData(next);
+      setSelected(null);
       bridge.tellModel(`The user changed the search in the HomesCafe widget (${what}). Use these results for follow-up questions:\n${text}`);
     } catch (err) {
       setRefineError(err instanceof Error ? err.message : "Couldn't update the search");
@@ -223,6 +240,12 @@ function Widget() {
     setData(prev);
     bridge.tellModel(`The user undid their last change in the HomesCafe widget; the criteria are back to: ${prev.ledger.map((c) => `${c.label} (${c.mode})`).join(", ")}.`);
   }
+
+  const pins = useMemo<Pin[]>(() => !data ? [] : [
+    ...data.results.map((home) => ({ home, kind: "match" as const })),
+    ...data.nearMisses.map((home) => ({ home, kind: "near" as const })),
+    ...(data.query.market === "all" ? data.offMarket.map((home) => ({ home, kind: "off" as const })) : []),
+  ], [data]);
 
   if (!data) return <div class="empty">Checking homes against your criteria…</div>;
   if (data.error) return <div class="empty error">{data.error}</div>;
@@ -252,13 +275,22 @@ function Widget() {
       {busy && <div class="status">Re-checking homes…</div>}
       {refineError && <div class="status error">{refineError}</div>}
       <Relaxations items={data.relaxations} busy={busy} onApply={applyRelaxation} />
+      <div class={expanded ? "split" : "stack"}>
+      {pins.length > 0 && (
+        <aside class="map-col">
+          <HomesMap pins={pins} anchors={data.anchors} ledger={data.ledger} intent={data.intent} theme={theme}
+            selected={selected?.id ?? null} hovered={hovered} tall={expanded}
+            onSelect={(id) => setSelected({ id, from: "map" })} />
+        </aside>
+      )}
+      <div class="list-col">
       {data.results.length === 0
         ? <div class="empty">Nothing passes every must-have.{data.relaxations.length ? " Try one of the options above." : " Try turning one into a nice-to-have."}</div>
-        : <Cards key={`m-${history.length}`} homes={data.results} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />}
+        : <Cards key={`m-${history.length}`} homes={data.results} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />}
       {data.nearMisses.length > 0 && (
         <section class="near-wrap">
           <h3>Almost: {data.totals.nearMisses.toLocaleString()} miss just one must-have</h3>
-          <Cards key={`n-${history.length}`} homes={data.nearMisses} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />
+          <Cards key={`n-${history.length}`} homes={data.nearMisses} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />
         </section>
       )}
       {all && data.totals.offMarket && (
@@ -272,10 +304,12 @@ function Widget() {
             {off?.truncated ? ` Checked ${off.count.toLocaleString()} of ${off.totalAvailable.toLocaleString()} homes on record here; narrow to a ZIP or a smaller radius to see them all.` : ""}
           </p>
           {data.offMarket.length > 0
-            ? <Cards key={`o-${history.length}`} homes={data.offMarket} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />
+            ? <Cards key={`o-${history.length}`} homes={data.offMarket} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />
             : <div class="empty">None of the homes on record here fit every must-have.</div>}
         </section>
       )}
+      </div>
+      </div>
     </div>
   );
 }

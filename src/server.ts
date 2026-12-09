@@ -5,6 +5,7 @@ import { createServer } from "./mcp.ts";
 import { widgetHtml } from "./widget.ts";
 import { rentcastUsage } from "./data/quota.ts";
 import { handleImage } from "./data/imagery.ts";
+import { handleTile } from "./data/tiles.ts";
 import { privacyPage, termsPage } from "./pages.ts";
 
 const cors = {
@@ -56,6 +57,7 @@ const httpServer = Bun.serve({
       return withCors(await handleMcp(req));
     }
     if (url.pathname.startsWith("/img/") && req.method === "GET") return withCors(await handleImage(url));
+    if (url.pathname.startsWith("/tiles/") && req.method === "GET") return withCors(await handleTile(url));
     return new Response("Not found", { status: 404 });
   },
 });

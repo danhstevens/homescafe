@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { config } from "./config.ts";
 
 const ROOT = join(import.meta.dir, "..");
 let cache: Promise<string> | undefined;
@@ -13,8 +14,9 @@ async function build(): Promise<string> {
   });
   if (!out.success) throw new AggregateError(out.logs, "widget build failed");
   const js = (await out.outputs[0]!.text()).replace(/<\/script/gi, "<\\/script");
-  const css = await Bun.file(join(ROOT, "widget/style.css")).text();
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script type="module">${js}</script></body></html>`;
+  const css = (await Bun.file(join(ROOT, "node_modules/leaflet/dist/leaflet.css")).text()) + (await Bun.file(join(ROOT, "widget/style.css")).text());
+  const base = `<script>window.HOMESCAFE_ORIGIN=${JSON.stringify(config.publicUrl)}</script>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style>${base}</head><body><div id="root"></div><script type="module">${js}</script></body></html>`;
 }
 
 export function widgetHtml(): Promise<string> {

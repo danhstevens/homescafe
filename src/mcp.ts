@@ -4,7 +4,8 @@ import { errorResult, runSearch, SearchInput, summarize, type SearchArgs } from 
 import { widgetHtml } from "./widget.ts";
 import { DetailsInput, detailsText, homeDetails, type DetailsArgs } from "./details.ts";
 
-export const WIDGET_URI = "ui://widget/homescafe-v1.html";
+// Bump the version when the widget changes shape, so hosts fetch it again.
+export const WIDGET_URI = "ui://widget/homescafe-v2.html";
 const WIDGET_MIME = "text/html;profile=mcp-app";
 
 // The first 512 characters matter most: ledger rules and fair housing.
@@ -40,7 +41,7 @@ export function createServer() {
   server.registerResource(
     "homescafe-widget",
     WIDGET_URI,
-    { mimeType: WIDGET_MIME, description: "HomesCafe results: criteria ledger and home cards with fit receipts" },
+    { mimeType: WIDGET_MIME, description: "HomesCafe results: criteria ledger, map, and home cards with fit receipts" },
     async () => ({
       contents: [{
         uri: WIDGET_URI,
@@ -52,7 +53,7 @@ export function createServer() {
             domain: config.publicUrl,
             csp: { connectDomains: [], resourceDomains: [config.publicUrl] },
           },
-          "openai/widgetDescription": "Shows the criteria ledger, ranked homes with photos and fit receipts, near misses, and one-tap relaxations. The user can switch criteria between must-have and nice-to-have, remove them, and re-run the search here.",
+          "openai/widgetDescription": "Shows the criteria ledger, a map of every home shown (price pins) and the places criteria are measured from, ranked homes with photos and fit receipts, near misses, and one-tap relaxations. The user can switch criteria between must-have and nice-to-have, remove them, and re-run the search here.",
         },
       }],
     }),
