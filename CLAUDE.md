@@ -10,6 +10,7 @@ bun run dev          # http://localhost:8787/mcp, restarts on change
 bun test             # no network, no real cache (see test/setup.ts)
 bun run typecheck
 bun scripts/smoke.ts [url]   # drives a running server with the official MCP client
+bun scripts/jev-eval.ts      # live-scores the fair-housing second opinion; rerun before changing its wording, threshold or model
 ```
 
 `/dev/preview?args=<search JSON>` renders the widget outside ChatGPT against the local server. Run with `CACHE_ONLY=1` to guarantee no RentCast requests.

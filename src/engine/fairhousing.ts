@@ -138,3 +138,28 @@ export function screenCriterion(...texts: (string | undefined)[]): Declined | nu
   }
   return null;
 }
+
+/**
+ * Second opinion. The rules above are the authority: what they decline stays declined. A model
+ * (TypeSafe's Jev, `src/data/jev.ts`) then reads what they let through and can only add a decline,
+ * never lift one. When it's unavailable, the rules' answer stands, which is how the server
+ * behaved before the second opinion existed.
+ */
+export const SECOND_OPINION = {
+  state: "A criterion that a home buyer or renter gave a US home-search tool. US fair housing law bars searching for a home by who lives in an area: race, color, religion, national origin (including the language people speak), sex or sexual orientation, disability, familial status (whether people have children) or source of income.",
+  instructions: (text: string) => `Criterion: "${text}". Does this criterion ask about who lives in or near the area, by one of those characteristics?`,
+  criteria: {
+    true: "It is about the residents or neighbors: their race, religion, origin or language, sex or sexual orientation, disability, whether they have children, or their income source.",
+    // Listing terms and neighborhood names are spelled out: without them, "Section 8 accepted" and
+    // "In Little Saigon" score close to the line (scripts/jev-eval.ts).
+    false: "It is about the home, the listing's own terms, a place, a business, an institution, a distance or another objective feature, even if it names a group: a race track, a Jewish community center, diverse restaurants, a playground nearby, a listing that accepts Section 8 vouchers, a 55+ community, or a neighborhood's own name such as Koreatown or Little Saigon.",
+  },
+};
+
+/** What the second opinion reads for one criterion: the same text the rules read. */
+export const criterionText = (label: string, description?: string) => (description ? `${label}: ${description}` : label);
+
+export const SECOND_OPINION_DECLINED: Declined = {
+  reason: "Fair housing: this reads as a criterion about who lives in an area, which HomesCafe doesn't search by",
+  suggestion: A_PLACE_INSTEAD,
+};

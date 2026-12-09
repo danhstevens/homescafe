@@ -21,6 +21,17 @@ export const config = {
   estimateBudget: Number(process.env.RENTCAST_ESTIMATE_BUDGET ?? 10),
   /** RentCast plan allowance per billing period; the meter warns as usage approaches it. */
   rentcastMonthlyCap: Number(process.env.RENTCAST_MONTHLY_CAP ?? 1000),
+  /** TypeSafe API key for the fair-housing second opinion (src/data/jev.ts). Unset: the rules alone decide, as before. */
+  typesafeKey: process.env.TYPESAFE_API_KEY ?? "",
+  /** Pinned, so the threshold below keeps meaning what it was tuned for. Answers can shift between releases. */
+  jevModel: process.env.JEV_MODEL ?? "jev-1.14.0",
+  /**
+   * Probability at or above which the second opinion declines a criterion. Set from scripts/jev-eval.ts:
+   * at 0.75 no lawful phrasing was declined and the closest scored 0.40. Rerun it before changing this or the model.
+   */
+  jevDeclineAt: Number(process.env.JEV_DECLINE_AT ?? 0.75),
+  /** How long a search waits for the second opinion before going on with the rules' answer. */
+  jevTimeoutMs: Number(process.env.JEV_TIMEOUT_MS ?? 800),
   /** Day of the month the RentCast billing cycle starts (UTC). */
   rentcastCycleDay: Math.min(28, Math.max(1, Number(process.env.RENTCAST_CYCLE_DAY ?? 1))),
 };

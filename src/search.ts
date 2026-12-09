@@ -9,7 +9,8 @@ import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
 import { bboxOf, center, type LatLng } from "./geo.ts";
-import { CriterionInput, isActive, normalizeLedger, type Criterion } from "./engine/ledger.ts";
+import { applySecondOpinion, CriterionInput, isActive, normalizeLedger, secondOpinionTexts, type Criterion } from "./engine/ledger.ts";
+import { fairHousingSecondOpinion } from "./data/jev.ts";
 import { evaluate, evaluateOne, money, type Context, type Evaluated, type Receipt } from "./engine/evaluate.ts";
 import { BY_FIT, order, orderLabel, resolveOrder, SORTS, type Order, type Sort } from "./engine/order.ts";
 import { enrich, needsEnrichment } from "./engine/enrich.ts";
@@ -233,13 +234,30 @@ function shownRows(evaluated: Evaluated[], ledger: Criterion[], by: Order): Eval
   return [...groups.map((g) => g.lead), ...groups.flatMap((g) => g.rest)];
 }
 
+/**
+ * The ledger after the fair-housing rules, then the model's second opinion on what they let
+ * through, when a TypeSafe key is set. The second opinion can only add declines. Declines the
+ * rules missed, and answers close to the line, are logged: they're where a new rule belongs.
+ */
+async function screenedLedger(criteria: CriterionInput[]): Promise<Criterion[]> {
+  const ledger = normalizeLedger(criteria);
+  const yes = await fairHousingSecondOpinion(secondOpinionTexts(ledger));
+  for (const c of ledger) {
+    const p = yes.get(c.id);
+    if (p === undefined || p < 0.5) continue;
+    const what = p >= config.jevDeclineAt ? "declined" : `left alone (below ${config.jevDeclineAt})`;
+    console.warn(`jev: ${what} "${c.label}" (p=${p.toFixed(2)}); no fair-housing rule matched it`);
+  }
+  return applySecondOpinion(ledger, yes, config.jevDeclineAt, config.jevModel);
+}
+
 export async function runSearch(args: SearchArgs): Promise<SearchResult> {
-  const where = await resolveArea(args.area);
+  // The fair-housing second opinion waits on the network too, so it runs while the area is looked up.
+  const [where, ledger] = await Promise.all([resolveArea(args.area), screenedLedger(args.criteria)]);
   const area = where.fetch;
   // A named place is fetched as the circle that covers it, then cut to the place itself.
   const inPlace = <T extends { latitude?: number; longitude?: number }>(rows: T[]) =>
     where.keep ? rows.filter((r) => where.keep!({ lat: r.latitude!, lng: r.longitude! })) : rows;
-  const ledger = normalizeLedger(args.criteria);
   const by = resolveOrder(args.sort, args.sortCriterion, ledger);
   const { need, want } = prefilterFor(ledger);
   const fetched = await getListings(args.intent, area, need, want);

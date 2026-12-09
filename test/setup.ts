@@ -9,6 +9,7 @@ process.env.CACHE_PATH = join(tmpdir(), "homescafe-test.sqlite");
 rmSync(process.env.CACHE_PATH, { force: true }); // fresh each run, so nothing cached leaks between runs
 process.env.PLACES_PATH = join(tmpdir(), "homescafe-test-no-places.sqlite");
 process.env.RENTCAST_API_KEY = "";
+process.env.TYPESAFE_API_KEY = "";
 process.env.CACHE_ONLY = "1";
 
 globalThis.fetch = (async (input: unknown) => {

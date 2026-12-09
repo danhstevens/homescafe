@@ -82,12 +82,14 @@ Real buyers trade off, so HomesCafe shows two things a filter UI can't:
 
 The Fair Housing Act prohibits steering by race, color, religion, national origin, sex, disability or familial status, and many states add source of income. HomesCafe won't search, rank or comment on who lives somewhere, including indirect asks like "lots of young professionals" or "no section 8".
 
-This is enforced in two places:
+This is enforced in up to three places:
 
 1. **The model's instructions** (the first lines of the server instructions, plus an onboarding skill) tell it to decline such criteria and offer lawful, objective ones instead: a specific place, parks, playgrounds, schools by name.
 2. **A server-side backstop.** If a demographic criterion arrives anyway, the server keeps it visible in the ledger as **Not used**, with the reason and a suggestion, and never applies it. Keeping it visible matters: silently dropping it would hide the decision from the user.
 
-The backstop asks whether a criterion is about who lives somewhere, not whether it contains a sensitive word. "Near a race track", "diverse restaurants nearby" and "near the Jewish Community Center" are places and things, and they go through to the search. "Jewish community", "gay-friendly area", "English-speaking neighbors" and "away from public housing" are about the neighbors, and they're declined. Both lists are tables in `test/fairhousing.test.ts`, about 90 phrasings each way, so a change that makes the screen blunter or leakier fails a test. It's still pattern matching and won't catch every phrasing; the model's instructions are the first line.
+The backstop asks whether a criterion is about who lives somewhere, not whether it contains a sensitive word. "Near a race track", "diverse restaurants nearby" and "near the Jewish Community Center" are places and things, and they go through to the search. "Jewish community", "gay-friendly area", "English-speaking neighbors" and "away from public housing" are about the neighbors, and they're declined. Both lists are tables in `test/fairhousing-phrasings.ts`, checked by `test/fairhousing.test.ts`, about 90 phrasings each way, so a change that makes the screen blunter or leakier fails a test. It's still pattern matching and won't catch every phrasing; the model's instructions are the first line.
+
+3. **An optional second opinion.** With a `TYPESAFE_API_KEY`, each search also asks TypeSafe's Jev model, in one request, whether each criterion the rules let through is about who lives in an area. It runs while the area is looked up: for a named place that hides it, and for a ZIP or city it adds about a tenth of a second. At or above `JEV_DECLINE_AT` (0.75) the criterion is declined the same way, with the ledger naming the second opinion as the reason. It can only add declines, never lift one the rules made. If it's slow (`JEV_TIMEOUT_MS`, 800 ms), down or the key is unset, the rules alone decide, as before. The model version is pinned (`JEV_MODEL`) and answers are cached per wording, so the same criterion gets the same answer. Every decline the rules missed is logged, and so is any answer from 0.5 up that stayed under the threshold. Those log lines show where a new rule and test row belong. The two layers cover each other: the rules are strongest on familial status and on facilities (group homes, sober living), where the model is weakest, and the model catches rephrasings no rule anticipates ("somewhere we'd blend in", "not too many immigrants"). `bun scripts/jev-eval.ts` scores it live against every phrasing in `test/fairhousing-phrasings.ts`. Rerun it before changing the question, the threshold or the model.
 
 There's no crime data in HomesCafe. Crime statistics are a common demographic proxy, and doing that responsibly needs further consideration.
 
@@ -151,7 +153,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 
 ```bash
 bun install
-cp .env.example .env        # add a RentCast key; a Google Maps key is optional (Street View)
+cp .env.example .env        # add a RentCast key; Google Maps (Street View) and TypeSafe (fair-housing second opinion) keys are optional
 bun run dev                 # http://localhost:8787/mcp
 bun test
 ```

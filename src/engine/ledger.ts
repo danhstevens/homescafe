@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PLACE_CATEGORIES, PLACE_KEYS } from "../data/places.ts";
-import { screenCriterion } from "./fairhousing.ts";
+import { criterionText, screenCriterion, SECOND_OPINION_DECLINED, type Declined } from "./fairhousing.ts";
 
 /** Listing fields a "listed"-tier criterion can test directly. */
 export const LISTED_FIELDS = [
@@ -162,9 +162,7 @@ export function normalizeLedger(input: CriterionInput[]): Criterion[] {
     const crit: Criterion = { ...c, id, mode: c.mode ?? "preference", weight: c.weight ?? 2 };
 
     const declined = screenCriterion(c.label, c.check.kind === "other" ? c.check.description : undefined);
-    if (declined) {
-      return { ...crit, tier: "judged", mode: "preference", check: { kind: "other" }, declined: true, note: `${declined.reason}. ${declined.suggestion}` };
-    }
+    if (declined) return decline(crit, declined);
 
     crit.tier = TIER_BY_KIND[c.check.kind] ?? (STAND_INS.has(c.check.kind) ? (c.tier === "judged" ? "judged" : "computed") : c.tier);
     Object.assign(crit, methodFor(c.check));
@@ -176,6 +174,29 @@ export function normalizeLedger(input: CriterionInput[]): Criterion[] {
         : "No data source for this yet; shown so you know we heard it";
     }
     return crit;
+  });
+}
+
+/** Kept visible as asked, never applied. */
+function decline(c: Criterion, why: Declined, method?: string): Criterion {
+  const { proxy: _, method: __, ...rest } = c;
+  return { ...rest, tier: "judged", mode: "preference", check: { kind: "other" }, declined: true, note: `${why.reason}. ${why.suggestion}`, ...(method ? { method } : {}) };
+}
+
+/** What the fair-housing second opinion reads for each criterion the rules let through, by criterion id. */
+export function secondOpinionTexts(ledger: Criterion[]): Map<string, string> {
+  return new Map(ledger.filter((c) => !c.declined).map((c) => [c.id, criterionText(c.label, c.check.kind === "other" ? c.check.description : undefined)]));
+}
+
+/**
+ * Declines the criteria the second opinion says are about who lives in an area, with probability
+ * `yes` at or above `declineAt`. It only adds declines: a criterion it has no answer for, or one
+ * already declined, is left as it is.
+ */
+export function applySecondOpinion(ledger: Criterion[], yes: Map<string, number>, declineAt: number, model: string): Criterion[] {
+  return ledger.map((c) => {
+    const p = yes.get(c.id);
+    return !c.declined && p !== undefined && p >= declineAt ? decline(c, SECOND_OPINION_DECLINED, `Fair-housing second opinion (${model})`) : c;
   });
 }
 
