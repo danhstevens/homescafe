@@ -9,6 +9,8 @@ export type Receipt = {
   evidence: string;
   /** The measured number behind the verdict (price, minutes, miles, feet), for near misses and relaxations. */
   value?: number;
+  /** Unknown only because we haven't looked yet (per-search lookup budget, or a check still running), not because data is missing. */
+  unchecked?: true;
 };
 
 export type Evaluated = {
@@ -18,6 +20,8 @@ export type Evaluated = {
   misses: string[];
   /** Hard filters we couldn't verify for this home (unknown is not a pass). */
   unverified: string[];
+  /** The subset of unverified we simply haven't checked yet. */
+  unchecked: string[];
   /** 0-100, from preferences only. */
   score: number;
   /** 0-1: how comfortably commute/distance limits are met (12 min beats 29 min on "under 30"). Tie-breaker. */
@@ -103,14 +107,17 @@ function checkOffMarket(l: Listing, c: Criterion, check: CheckOf<"field">, inten
 
 function checkRecord(l: Listing, c: Criterion, check: CheckOf<"record">, records?: Context["records"]): Receipt {
   const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
-  if (!records?.has(l.id)) return r("unknown", "Not looked up yet: records are checked for the top homes");
+  if (!records?.has(l.id)) return { ...r("unknown", "Not checked yet: public records are looked up for the homes shown"), unchecked: true };
   const rec = records.get(l.id);
   if (!rec) return r("unknown", "No public property record found");
+  if (!rec.features && check.feature !== "stories") return r("unknown", "Property record has no feature details");
   const f = rec.features ?? {};
   const src = "(property record)";
   const want = check.has ?? true;
+  // Records list a pool, fireplace or garage when there is one and never say "none"
+  // (no false values in 1,100+ records), so a detailed record without it means none on record.
   const bool = (has: boolean | undefined, yes: string, no: string): Receipt =>
-    has == null ? r("unknown", `Property record doesn't say (${no.toLowerCase()} or not listed)`)
+    has == null ? r(want ? "missed" : "met", `${no} on the property record (records list one when there is)`)
       : r(has === want ? "met" : "missed", `${has ? yes : no} ${src}`);
   switch (check.feature) {
     case "garage": {
@@ -142,7 +149,7 @@ export function checkCriterion(l: Listing, c: Criterion, intent: "buy" | "rent",
   if (check.kind === "field") return checkField(l, c, check, intent);
   if (check.kind === "record") return checkRecord(l, c, check, ctx.records);
   return ctx.computed?.get(c.id)?.get(l.id)
-    ?? { criterionId: c.id, status: "unknown", evidence: ctx.pending?.get(c.id) ?? c.note ?? "Not checked" };
+    ?? { criterionId: c.id, status: "unknown", evidence: ctx.pending?.get(c.id) ?? c.note ?? "Not checked", ...(ctx.pending?.has(c.id) ? { unchecked: true as const } : {}) };
 }
 
 export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated {
@@ -153,6 +160,7 @@ export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy"
   const byId = new Map(receipts.map((r) => [r.criterionId, r]));
   const misses = active.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "missed").map((c) => c.id);
   const unverified = active.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "unknown").map((c) => c.id);
+  const unchecked = unverified.filter((id) => byId.get(id)?.unchecked);
   let got = 0;
   for (const c of prefs) {
     const s = byId.get(c.id)!.status;
@@ -170,7 +178,7 @@ export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy"
     slackN++;
   }
   const slack = slackN ? slackSum / slackN : 0;
-  return { listing, receipts, misses, unverified, score, slack, unknowns };
+  return { listing, receipts, misses, unverified, unchecked, score, slack, unknowns };
 }
 
 export function evaluate(listings: Listing[], ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated[] {

@@ -138,6 +138,8 @@ export type SearchResult = {
   /** matches = no hard filter missed; confirmed = every hard filter verified as met. */
   totals: {
     inArea: number; matches: number; confirmed: number; nearMisses: number;
+    /** Matches with a must-have we haven't checked yet (records are looked up for the homes shown). The rest of matches - confirmed couldn't be verified. */
+    unchecked: number;
     /** market "all": the same counts for homes that aren't on the market. */
     offMarket?: { inArea: number; matches: number; confirmed: number };
   };
@@ -216,6 +218,8 @@ const nearGroups = (rows: Evaluated[], ledger: Criterion[]) => byBuilding(nearMi
 const MAX_RESULTS = 25;
 const MAX_NEAR = 6;
 const MAX_OFF = 12;
+/** Record lookups keep going until this many listed homes (cards) are confirmed on every must-have. */
+const ENOUGH_CONFIRMED = 6;
 
 /**
  * Homes on screen: listed matches and near misses, plus (market "all") the best
@@ -278,8 +282,13 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   const evaluated = evaluate(homes, ledger, args.intent, ctx);
   if (ledger.some((c) => isActive(c) && c.check.kind === "record")) {
     const records = ctx.records!;
-    await lookupShown(evaluated, ledger, args.intent, ctx, "record", config.recordBudget,
-      (l) => !records.has(l.id), async (l) => { records.set(l.id, await getRecord(l.id)); });
+    // A must-have from records (pool, single-story) knocks out most homes once checked, so keep
+    // checking the next homes in line, up to twice the budget, until a screenful is confirmed.
+    const mustHave = ledger.some((c) => isActive(c) && c.check.kind === "record" && c.mode === "filter");
+    const enough = () => byBuilding(evaluated.filter((e) => !e.listing.offMarket && e.misses.length === 0 && e.unverified.length === 0)).length >= ENOUGH_CONFIRMED;
+    await lookupShown(evaluated, ledger, args.intent, ctx, "record", config.recordBudget * (mustHave ? 2 : 1),
+      (l) => !records.has(l.id), async (l) => { records.set(l.id, await getRecord(l.id)); },
+      mustHave ? { rounds: 4, perRound: config.recordBudget, enough } : undefined);
   }
   // Unlisted homes have no asking price; estimate it for the ones on screen when price matters.
   if (offMarket.length && ledger.some((c) => isActive(c) && c.check.kind === "field" && (c.check.field === "price" || c.check.field === "pricePerSqft"))) {
@@ -309,11 +318,12 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
 async function lookupShown(
   evaluated: Evaluated[], ledger: Criterion[], intent: Intent, ctx: Context, what: string, budget: number,
   needs: (l: Listing) => boolean, fetch: (l: Listing) => Promise<void>,
+  opts: { rounds: number; perRound: number; enough?: () => boolean } = { rounds: 2, perRound: Infinity },
 ) {
   const index = new Map(evaluated.map((e, i) => [e.listing.id, i]));
   const tried = new Set<string>();
-  for (let round = 0; round < 2 && budget > 0; round++) {
-    const want = shownRows(evaluated, ledger).map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, budget);
+  for (let round = 0; round < opts.rounds && budget > 0 && !opts.enough?.(); round++) {
+    const want = shownRows(evaluated, ledger).map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, Math.min(budget, opts.perRound));
     if (!want.length) break;
     budget -= want.length;
     let failed = false;
@@ -378,6 +388,7 @@ export function buildResult(
     ledger,
     totals: {
       inArea: evaluated.length, matches: matches.length, confirmed: confirmed(matches), nearMisses: near.length,
+      unchecked: matches.filter((e) => e.unchecked.length > 0).length,
       ...(source.offMarket ? { offMarket: { inArea: source.offMarket.count, matches: off.length, confirmed: confirmed(off) } } : {}),
     },
     results: byBuilding(matches).slice(0, MAX_RESULTS).map((g) => groupCard(g)),
@@ -407,8 +418,13 @@ export function summarize(r: SearchResult): string {
   const facts = (h: HomeCard) => [priceOf(h), h.bedrooms != null ? `${h.bedrooms}bd` : null, h.bathrooms != null ? `${h.bathrooms}ba` : null, h.squareFootage ? `${h.squareFootage.toLocaleString()} sqft` : null, h.yearBuilt ? `built ${h.yearBuilt}` : null].filter(Boolean).join(", ");
 
   const off = r.source.offMarket;
-  const unv = r.totals.matches - r.totals.confirmed;
-  lines.push(`${r.totals.matches} of ${r.totals.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} in ${r.areaLabel} miss no hard filter: ${r.totals.confirmed} confirmed on every one${unv ? `, ${unv} with at least one we couldn't verify (unknown is not a pass; say so)` : ""}. ${r.totals.nearMisses} more miss exactly one.`);
+  const t = r.totals;
+  const unv = t.matches - t.confirmed - t.unchecked;
+  const recordMust = r.ledger.filter((c) => isActive(c) && c.mode === "filter" && c.check.kind === "record").map((c) => c.label);
+  lines.push(`${t.confirmed} of ${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} in ${r.areaLabel} are CONFIRMED on every must-have (lead with this number).`
+    + (t.unchecked ? ` ${t.unchecked} more haven't been checked yet${recordMust.length ? ` (${recordMust.join(", ")} come from public records, looked up one home at a time for the homes shown)` : ""}; they are not matches, so don't call them that.` : "")
+    + (unv ? ` ${unv} more pass what's known but have a must-have we couldn't verify (unknown is not a pass; say so).` : "")
+    + ` ${t.nearMisses} homes miss exactly one must-have.`);
   const ot = r.totals.offMarket;
   if (ot) lines.push(`Also ${ot.matches} of ${ot.inArea} homes NOT ON THE MARKET (public records) miss no hard filter, ${ot.confirmed} confirmed on every one; see the not-on-the-market list below.`);
   lines.push("Criteria ledger as interpreted (tier/mode | how it's checked):");
@@ -459,7 +475,7 @@ export function errorResult(err: unknown, args: Partial<SearchArgs>): SearchResu
     : "Something went wrong running this search.";
   return {
     view: "results", query: { area: args.area ?? {}, intent: args.intent ?? "buy", criteria: args.criteria ?? [] },
-    intent: args.intent ?? "buy", areaLabel: "", ledger: [], totals: { inArea: 0, matches: 0, confirmed: 0, nearMisses: 0 },
+    intent: args.intent ?? "buy", areaLabel: "", ledger: [], totals: { inArea: 0, matches: 0, confirmed: 0, nearMisses: 0, unchecked: 0 },
     results: [], nearMisses: [], offMarket: [], relaxations: [], anchors: [], extremes: [],
     source: { listingsFetchedAt: 0, truncated: false, totalAvailable: 0 }, error: msg,
   };

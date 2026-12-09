@@ -10,7 +10,7 @@ const ledger = normalizeLedger([
 ]);
 const rec = (id: string, pool?: boolean): PropertyRecord => ({
   id, formattedAddress: `${id} St, Phoenix, AZ 85018`, latitude: 33.5, longitude: -112,
-  bedrooms: 3, lastSalePrice: 410000, lastSaleDate: "2017-05-02T00:00:00.000Z", features: pool == null ? {} : { pool },
+  bedrooms: 3, lastSalePrice: 410000, lastSaleDate: "2017-05-02T00:00:00.000Z", features: pool == null ? undefined : { pool },
 });
 
 test("an unlisted home's price is unknown until estimated, never its last sale price", () => {
@@ -34,4 +34,21 @@ test("homes confirmed on every must-have rank above ones with an unknown", () =>
   const records = new Map([["b", rec("b")], ["c", rec("c", true)]]);
   const order = rank(evaluate([listed, confirmed], ledger, "buy", { records })).map((e) => e.listing.id);
   expect(order).toEqual(["c", "b"]);
+});
+
+test("a detailed record without a pool means no pool; a missing lookup means not checked yet", () => {
+  // RentCast records list a pool when there is one and never say "no pool".
+  const detailed: PropertyRecord = { ...rec("d"), features: { floorCount: 1, garage: true } };
+  const home = { ...recordToHome(detailed), offMarket: undefined, price: 700000 };
+  const [noPool] = evaluate([home], ledger, "buy", { records: new Map([["d", detailed]]) });
+  expect(noPool!.receipts[1]!.status).toBe("missed");
+  expect(noPool!.receipts[1]!.evidence).toBe("No pool on the property record (records list one when there is)");
+
+  const [notLooked] = evaluate([home], ledger, "buy", { records: new Map() });
+  expect(notLooked!.receipts[1]!.unchecked).toBe(true);
+  expect(notLooked!.unchecked).toEqual(["pool"]);
+
+  const [bare] = evaluate([home], ledger, "buy", { records: new Map([["d", rec("d")]]) });
+  expect(bare!.receipts[1]!.status).toBe("unknown"); // a record with no feature details proves nothing
+  expect(bare!.unchecked).toEqual([]);
 });

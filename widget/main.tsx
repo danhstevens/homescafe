@@ -166,7 +166,9 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
   const checked = home.receipts.filter((r) => { const c = byId.get(r.criterionId); return c && counts(c); });
   const met = checked.filter((r) => r.status === "met").length;
   const unknown = checked.filter((r) => r.status === "unknown").length;
-  const unverified = home.nearMiss ? [] : checked.filter((r) => r.status === "unknown" && byId.get(r.criterionId)?.mode === "filter").map((r) => byId.get(r.criterionId)!.label);
+  const unknownMust = home.nearMiss ? [] : checked.filter((r) => r.status === "unknown" && byId.get(r.criterionId)?.mode === "filter");
+  const unverified = unknownMust.filter((r) => !r.unchecked).map((r) => byId.get(r.criterionId)!.label);
+  const notChecked = unknownMust.filter((r) => r.unchecked).map((r) => byId.get(r.criterionId)!.label);
   return (
     <article ref={ref} class={`card${home.nearMiss ? " near" : ""}${isSel ? " selected" : ""}`}
       onMouseEnter={() => onHover(home.id)} onMouseLeave={() => onHover(null)}
@@ -186,6 +188,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover }: { h
           <div class="miss-badge">Misses “{home.nearMiss.label}”{home.nearMiss.gap ? `: ${home.nearMiss.gap}` : ""}</div>
         )}
         {unverified.length > 0 && <div class="unverified-badge">Couldn't verify: {unverified.join(", ")}</div>}
+        {notChecked.length > 0 && <div class="unverified-badge">Not checked yet: {notChecked.join(", ")}</div>}
         {checked.length > 0 && (
           <button class="receipt-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
             <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · {open ? "hide receipt" : "show receipt"}
@@ -290,12 +293,15 @@ function Widget() {
   const all = data.query.market === "all";
   const kind = data.intent === "rent" ? "rentals" : "homes for sale";
   const off = data.source.offMarket;
+  const recordMust = data.ledger.filter((c) => !c.declined && c.mode === "filter" && c.check.kind === "record").map((c) => c.label);
   return (
     <div class={`wrap${busy ? " busy" : ""}`}>
       <div class="top">
         <div class="summary">
           <strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} in {data.areaLabel} meet every must-have
-          {data.totals.matches > data.totals.confirmed && <span class="unv-count">, plus {(data.totals.matches - data.totals.confirmed).toLocaleString()} with one we couldn't verify</span>}
+          {data.totals.unchecked > 0 && <span class="unv-count">, plus {data.totals.unchecked.toLocaleString()} not checked yet</span>}
+          {data.totals.matches - data.totals.confirmed - data.totals.unchecked > 0 && <span class="unv-count">, {(data.totals.matches - data.totals.confirmed - data.totals.unchecked).toLocaleString()} we couldn't verify</span>}
+          {data.totals.unchecked > 0 && recordMust.length > 0 && <div class="coverage">{recordMust.join(" and ")} {recordMust.length > 1 ? "come" : "comes"} from public records, which we look up for the homes shown here.</div>}
           <label class="market-toggle">
             <input type="checkbox" checked={all} disabled={busy}
               onChange={() => void rerun(data.ledger, all ? "showing listed homes only" : "including homes not on the market", all ? "listed" : "all")} />
