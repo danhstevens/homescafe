@@ -4,7 +4,8 @@ import { normalizeLedger } from "../src/engine/ledger.ts";
 import { order, orderLabel, resolveOrder } from "../src/engine/order.ts";
 import { recordToHome } from "../src/data/properties.ts";
 import type { Listing } from "../src/data/rentcast.ts";
-import { buildResult, SCARCE_BELOW, summarize } from "../src/search.ts";
+import { buildResult, SCARCE_BELOW } from "../src/search.ts";
+import { summarize } from "../src/summary.ts";
 
 const ledger = normalizeLedger([
   { label: "Under $600K", tier: "listed", mode: "filter", check: { kind: "field", field: "price", op: "<=", value: 600_000 } },
@@ -112,6 +113,16 @@ test("with a short list, relaxations show what would open it up", () => {
   expect(r.narrowings).toEqual([]);
   expect(summarize(r)).toContain("What would open this up");
   expect(summarize(r)).toContain("the most useful trade-off with its count");
+});
+
+test("a short list with nothing to loosen is never called plenty, and isn't told to narrow", () => {
+  const r = search(3, 0);
+  expect(r.relaxations).toEqual([]);
+  expect(r.narrowings).toEqual([]);
+  const text = summarize(r);
+  expect(text).not.toContain("Plenty of homes fit");
+  expect(text).not.toContain("What would narrow this down");
+  expect(text).not.toContain("For a shorter list");
 });
 
 test("with plenty of matches, the suggestions narrow instead of loosen; near misses are still listed", () => {

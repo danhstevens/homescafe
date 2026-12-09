@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { config } from "./config.ts";
-import { errorResult, runSearch, SearchInput, summarize, type SearchArgs } from "./search.ts";
+import { errorResult, runSearch, SearchInput, type SearchArgs } from "./search.ts";
+import { summarize } from "./summary.ts";
 import { widgetHtml } from "./widget.ts";
 import { DetailsInput, detailsText, homeDetails, type DetailsArgs } from "./details.ts";
 import { CompareInput, compareHomes, compareText, type CompareArgs } from "./compare.ts";

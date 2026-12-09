@@ -3,7 +3,8 @@ import { evaluate } from "../src/engine/evaluate.ts";
 import { normalizeLedger } from "../src/engine/ledger.ts";
 import { priceContexts, priceContextText } from "../src/engine/pricing.ts";
 import type { Listing } from "../src/data/rentcast.ts";
-import { buildResult, summarize } from "../src/search.ts";
+import { buildResult } from "../src/search.ts";
+import { summarize } from "../src/summary.ts";
 
 const NOW = Date.parse("2026-12-08T00:00:00Z");
 // 10 three-bed houses at $300-$345/sqft (median $322.50), 30 days on market each.

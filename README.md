@@ -135,6 +135,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | --- | --- |
 | `src/mcp.ts` | Tool definitions and the model instructions |
 | `src/search.ts` | Search pipeline: fetch, check, enrich, look up records, rank, near misses, relaxations |
+| `src/summary.ts` | The search result as the text the model reads, one function per section |
 | `src/area.ts` | The search area: city, ZIP, point and radius, or a named place or school district resolved to its boundary |
 | `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, ordering, relaxations, price context, fair-housing screen |
 | `src/data/` | One module per data source, each cached and failing to "unknown" |
@@ -142,7 +143,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (214 tests; no network, no API keys, no real cache) |
+| `test/` | `bun test` suite (324 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -157,13 +158,15 @@ bun test
 
 ### Tests
 
-`bun test` runs 214 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+`bun test` runs 324 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
 
-- **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions.
+- **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions. The receipts and the loosening steps are table tests: one row per kind of criterion, with the exact words the user reads.
 - **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.
 - **The search area:** `test/area.test.ts` covers how a named place becomes an area (boundary, distance from an outline, or a labeled circle), what happens when the geocoder doesn't know it or is down, and the one request a new place costs.
 - **School districts:** `test/districts.test.ts` covers matching the name a user says to official district names, the receipts for homes inside, outside and in no mapped district, a district as the search area, and what happens when the name is ambiguous or the Census service is down.
-- **What costs money:** `test/listings.test.ts` pins down when a refined search reuses listings already fetched and how many pages a new area costs, and the end-to-end test asserts the exact RentCast requests a search makes.
+- **The outside sources:** `test/sources.test.ts` and `test/imagery.test.ts` answer each service's requests from a stub (`test/net-stub.ts`) and check the request sent, how the answer is read, what is cached, and that a failure becomes "unknown" or an error instead of a wrong answer: FEMA flood zones, Census roads, routing, geocoding, the Overpass fallback and the image proxy. `test/enrich.test.ts` runs the computed checks (commute, distance, places, flood, busy roads) on top of the same stubs, including what a search says when routing is slow or down.
+- **Home details:** `test/details.test.ts` asserts the full text the model reads for a listed home, a rental, a home with no public record and one known only from records.
+- **What costs money:** `test/listings.test.ts` pins down when a refined search reuses listings already fetched and how many pages a new area costs; `test/search.test.ts` pins down the per-home lookups (which homes get a public-record or estimate request, the budget for each, and that lookups stop when the provider starts failing); and the end-to-end test asserts the exact RentCast requests a search makes.
 
 ## What I'd build next
 

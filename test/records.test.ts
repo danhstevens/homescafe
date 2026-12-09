@@ -47,6 +47,35 @@ for (const [what, check, features, status, evidence] of DESCRIBED) {
   });
 }
 
+/** Yes/no and counted features: [what the user asked, the check, the record's features, status, evidence] */
+const COUNTED: [what: string, check: RecordCheck, features: Features, status: Receipt["status"], evidence: string][] = [
+  ["a garage", { feature: "garage" }, { garage: true, garageSpaces: 2, garageType: "Attached" }, "met", "2-car attached garage (property record)"],
+  ["a garage, with no count on record", { feature: "garage" }, { garage: true, garageType: "Carport" }, "met", "Garage: carport (property record)"],
+  ["a garage, known only by its spaces", { feature: "garage" }, { garageSpaces: 1 }, "met", "1-car garage (property record)"],
+  ["a garage, and the record says none", { feature: "garage" }, { garage: false }, "missed", "No garage (property record)"],
+  ["a garage, and a detailed record lists none", { feature: "garage" }, { pool: true }, "missed", "No garage on the property record (records list one when there is)"],
+  ["no pool, and a detailed record lists none", { feature: "pool", has: false }, { garage: true }, "met", "No pool on the property record (records list one when there is)"],
+  ["no pool, but there is one", { feature: "pool", has: false }, { pool: true, poolType: "In-Ground" }, "missed", "Pool: in-ground (property record)"],
+  ["a fireplace", { feature: "fireplace" }, { fireplace: true, fireplaceType: "Gas Log" }, "met", "Fireplace: gas log (property record)"],
+  ["central air", { feature: "centralAir" }, { cooling: true, coolingType: "Central" }, "met", "Cooling: Central (property record)"],
+  ["central air, but it's a swamp cooler", { feature: "centralAir" }, { cooling: true, coolingType: "Evaporative" }, "missed", "Cooling: Evaporative (property record)"],
+  ["central air, and the record says no cooling", { feature: "centralAir" }, { cooling: false }, "missed", "No cooling listed (property record)"],
+  ["central air, with cooling of no stated type", { feature: "centralAir" }, { cooling: true }, "unknown", "Cooling: type not stated (property record)"],
+  ["central air, and the record doesn't mention cooling", { feature: "centralAir" }, { garage: true }, "unknown", "Property record doesn't list cooling"],
+  ["a 2-car garage", { feature: "garageSpaces", op: ">=", value: 2 }, { garageSpaces: 3 }, "met", "3-car garage (property record)"],
+  ["a 2-car garage, but it's one", { feature: "garageSpaces", op: ">=", value: 2 }, { garageSpaces: 1 }, "missed", "1-car garage (property record)"],
+  ["a 2-car garage, and there's no garage", { feature: "garageSpaces", op: ">=", value: 2 }, { garage: false }, "missed", "No garage (property record)"],
+  ["a 2-car garage, with no count on record", { feature: "garageSpaces", op: ">=", value: 2 }, { garage: true }, "unknown", "Property record doesn't list garage spaces"],
+  ["single-story", { feature: "stories", op: "<=", value: 1 }, { floorCount: 1 }, "met", "1 story (property record)"],
+  ["single-story, but it has two", { feature: "stories", op: "<=", value: 1 }, { floorCount: 2 }, "missed", "2 stories (property record)"],
+  ["single-story, with no count on record", { feature: "stories", op: "<=", value: 1 }, { garage: true }, "unknown", "Property record doesn't list stories"],
+];
+for (const [what, check, features, status, evidence] of COUNTED) {
+  test(`${what}: ${status}`, () => {
+    expect(receipt(check, withFeatures(features))).toMatchObject({ status, evidence });
+  });
+}
+
 test("a record that doesn't describe the feature is unknown, not a miss: counties record different things", () => {
   const denver = withFeatures({ garage: true, garageType: "Attached", heating: true, heatingType: "Forced Air", exteriorType: "Brick" });
   expect(receipt({ feature: "view", is: ["Mountain"] }, denver)).toMatchObject({ status: "unknown", evidence: "Property record doesn't list a view" });

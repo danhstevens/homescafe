@@ -1,10 +1,11 @@
 // The search area: a city, a ZIP, a point, or a place the user named (a neighborhood,
 // a park), which is geocoded and searched by its outline.
-import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { placeArea, resolveArea, UserError, type SearchArea } from "../src/area.ts";
 import { cachePut, DAY } from "../src/cache.ts";
 import { geocodeArea, toNamedArea, type NamedArea } from "../src/data/geocode.ts";
 import { haversine, M_PER_MILE } from "../src/geo.ts";
+import { skipWaits } from "./net-stub.ts";
 
 // Around Denver: 0.01° of latitude ≈ 0.69 mi, 0.01° of longitude ≈ 0.53 mi.
 const LAT = 39.73, LNG = -104.98;
@@ -129,7 +130,8 @@ test("a place too big for one search is turned down with what to give instead", 
 
 const seed = (query: string, value: NamedArea | null) => cachePut("geocode-area", query, value, DAY);
 let fetchWas: typeof fetch | undefined;
-afterEach(() => { if (fetchWas) globalThis.fetch = fetchWas; fetchWas = undefined; setSystemTime(); });
+let waiting: ReturnType<typeof skipWaits> | undefined;
+afterEach(() => { if (fetchWas) globalThis.fetch = fetchWas; fetchWas = undefined; waiting?.restore(); waiting = undefined; });
 
 const PLAIN: [string, object, SearchArea][] = [
   ["a city", { city: " denver ", state: "co" }, { fetch: { kind: "city", city: "denver", state: "CO" }, label: "in denver, CO" }],
@@ -163,12 +165,13 @@ test("a place the map doesn't know is an error that says what to try, not a sear
 
 test("when the geocoder is down, the search says so and offers a ZIP or city instead", async () => {
   const quiet = spyOn(console, "error").mockImplementation(() => {});
+  waiting = skipWaits();
   await expect(resolveArea({ place: "Baker, Denver, CO" })).rejects.toThrow(new UserError('Couldn\'t look up "Baker, Denver, CO" on the map right now. Try again in a minute, or use a ZIP code or city and state.'));
   quiet.mockRestore();
 });
 
 test("a named place costs one polite geocoder request, then none", async () => {
-  setSystemTime(new Date(Date.now() + 5000)); // past the one-request-a-second gap left by the test above
+  waiting = skipWaits(); // the one-request-a-second gap after the test above is skipped, not sat through
   const asked: { url: URL; agent: string | null }[] = [];
   fetchWas = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {

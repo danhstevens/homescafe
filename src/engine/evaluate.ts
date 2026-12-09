@@ -190,7 +190,7 @@ function checkRecord(l: Listing, c: Criterion, check: CheckOf<"record">, records
     case "stories": {
       const n = check.feature === "stories" ? f.floorCount : f.garageSpaces ?? (f.garage === false ? 0 : undefined);
       if (n == null) return r("unknown", `Property record doesn't list ${check.feature === "stories" ? "stories" : "garage spaces"}`);
-      const ev = check.feature === "stories" ? `${n} ${n === 1 ? "story" : "stories"} ${src}` : `${n}-car garage ${src}`;
+      const ev = check.feature === "stories" ? `${n} ${n === 1 ? "story" : "stories"} ${src}` : `${n === 0 ? "No" : `${n}-car`} garage ${src}`;
       return r(compare(n, check.op ?? (check.feature === "stories" ? "<=" : ">="), check.value ?? 1) ? "met" : "missed", ev, n);
     }
   }

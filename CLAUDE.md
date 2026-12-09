@@ -21,7 +21,8 @@ Bun and TypeScript throughout: `Bun.serve` for HTTP, `bun:sqlite` for the cache 
 ## Layout
 
 - `src/mcp.ts`: tool definitions and the model instructions. The wording here is product behavior; change it deliberately.
-- `src/search.ts`: the search pipeline (fetch, check, enrich, record lookups, rank, near misses, relaxations) and the text summary the model reads.
+- `src/search.ts`: the search pipeline (fetch, check, enrich, record lookups, rank, near misses, relaxations).
+- `src/summary.ts`: the search result as the text the model reads, one function per section. Like the wording in `src/mcp.ts`, it is product behavior.
 - `src/area.ts`: turns the area the model sent (city, ZIP, point, a named place or a school district) into what to fetch and which homes to keep. A named place is geocoded once; a place or district that can't be found, or a district name that matches several, is a `UserError`, never a fallback to somewhere else.
 - `src/engine/`: pure logic. Ledger schema, evaluation and receipts, ordering, relaxations, price context, the fair-housing screen.
 - `src/data/`: one module per outside source. Each caches and fails to "unknown".
@@ -39,4 +40,4 @@ Bun and TypeScript throughout: `Bun.serve` for HTTP, `bun:sqlite` for the cache 
 
 ## Tests
 
-Tests are hermetic: `test/setup.ts` points the cache at a temp file, blanks the RentCast key and makes any `fetch` throw. Keep it that way. Engine logic is tested through its pure functions (`evaluate`, `buildResult`, `relaxations`, `priceContexts`, `buildComparison`); name tests after the behavior they protect. When a test needs the pipeline to run, `test/rentcast-stub.ts` stands in for RentCast and records the requests: `test/mcp.test.ts` drives the real server through an MCP client, and `test/listings.test.ts` covers listing reuse and paging. CI (`.github/workflows/ci.yml`) runs the typecheck and the tests on every push.
+Tests are hermetic: `test/setup.ts` points the cache at a temp file, blanks the RentCast key and makes any `fetch` throw. Keep it that way. Engine logic is tested through its pure functions (`evaluate`, `buildResult`, `relaxations`, `priceContexts`, `buildComparison`); name tests after the behavior they protect. When a test needs an outside source to answer, `test/net-stub.ts` (`stubNet`) answers the requests a test claims and records them; seed the cache instead when the source isn't what's being tested. `skipWaits` records the geocoder's one-second spacing instead of sitting through it. Don't use `mock.module`: it replaces the module for every test file in the run. When a test needs the pipeline to run, `test/rentcast-stub.ts` stands in for RentCast and records the requests: `test/mcp.test.ts` drives the real server through an MCP client, and `test/listings.test.ts` covers listing reuse and paging. CI (`.github/workflows/ci.yml`) runs the typecheck and the tests on every push.

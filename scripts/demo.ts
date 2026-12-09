@@ -1,7 +1,8 @@
 // Runs the Denver demo search in-process and prints the text summary and timings.
 // Also warms the cache: run it on the server before a demo.
 //   bun scripts/demo.ts            (CACHE_ONLY=1 to forbid RentCast calls)
-import { runSearch, summarize, type SearchArgs } from "../src/search.ts";
+import { runSearch, type SearchArgs } from "../src/search.ts";
+import { summarize } from "../src/summary.ts";
 
 export const DEMO: SearchArgs = {
   area: { city: "Denver", state: "CO" },

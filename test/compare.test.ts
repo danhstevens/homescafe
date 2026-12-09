@@ -46,6 +46,12 @@ test("criteria rows reuse the receipts from the home's latest search", () => {
   expect(row(c, "Pool (nice)")!.cells[0]!.status).toBe("missed");
 });
 
+test("when no home has a public record, there is no record section rather than a column of 'No record'", () => {
+  const titles = (homes: Home[]) => buildComparison("buy", homes).sections.map((s) => s.title);
+  expect(titles([home("A", { record: null }), home("B", { record: null })])).toEqual(["The basics", "Your criteria"]);
+  expect(titles([home("A"), home("B", { record: null })])).toEqual(["The basics", "Your criteria", "Public record"]);
+});
+
 test("record features: absent means none on record, no record means unknown", () => {
   const c = buildComparison("buy", [home("A"), home("B", { record: null }), home("C", { record: { id: "C", features: { pool: true, poolType: "In-ground" } } })]);
   expect(row(c, "Pool")!.cells.map((x) => x.text)).toEqual(["None on record", "No record", "Yes (in-ground)"]);

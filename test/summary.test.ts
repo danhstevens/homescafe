@@ -3,7 +3,8 @@ import { evaluate, rank, type ComputedReceipts } from "../src/engine/evaluate.ts
 import { normalizeLedger } from "../src/engine/ledger.ts";
 import { recordToHome } from "../src/data/properties.ts";
 import type { Listing } from "../src/data/rentcast.ts";
-import { buildResult, summarize } from "../src/search.ts";
+import { buildResult } from "../src/search.ts";
+import { summarize } from "../src/summary.ts";
 
 const ledger = normalizeLedger([
   { label: "Under 30 min to downtown", tier: "computed", mode: "filter", check: { kind: "commute", to: "Union Station, Denver, CO", maxMinutes: 30, mode: "drive", rushHour: false } },

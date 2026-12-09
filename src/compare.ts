@@ -125,11 +125,26 @@ const feature = (rec: PropertyRecord | null, yes: (f: NonNullable<PropertyRecord
   return v ? yes(f) : none;
 };
 
+/** The homes side by side: one section per kind of fact, one row per fact, one cell per home. */
 export function buildComparison(intent: Intent, homes: Home[], notes: string[] = []): Comparison {
   const price = (v: number) => (intent === "rent" ? `$${v.toLocaleString()}/mo` : money(v));
-  const sections: CompareSection[] = [];
+  const sections: CompareSection[] = [
+    { title: "The basics", rows: basics(homes, price) },
+    { title: "Price context", rows: priceContext(homes, intent, price) },
+    { title: "Your criteria", rows: criteria(homes) },
+    { title: "Public record", rows: homes.some((h) => h.record) ? publicRecord(homes) : [] },
+    { title: "Surroundings", rows: surroundings(homes) },
+  ];
+  // A row nobody has a value for says nothing, and neither does a section with no rows left.
+  for (const s of sections) s.rows = s.rows.filter((r) => r.cells.some((c) => c.text !== "—"));
+  const anchors = homes.find((h) => h.seen?.anchors.length)?.seen?.anchors ?? [];
+  return { view: "compare", intent, homes: homes.map(cardOf), sections: sections.filter((s) => s.rows.length), anchors, notes };
+}
 
-  const basics: CompareRow[] = [
+type Price = (v: number) => string;
+
+function basics(homes: Home[], price: Price): CompareRow[] {
+  const rows = [
     textRow("Price", homes, (h) => {
       const l = h.listing!;
       if (!l.offMarket) return l.price ? price(l.price) : undefined;
@@ -148,13 +163,16 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
       return p && d ? `${money(p)} (${d.slice(0, 4)})` : undefined;
     }),
   ];
-  // Price rows are best when lowest, but only between listed homes with an asking price.
+  // The lowest price is the best one, but only between listed homes with an asking price: an estimate never wins.
   const asks = homes.map((h) => (!h.listing!.offMarket ? h.listing!.price : undefined));
   const known = asks.filter((v): v is number => v != null);
-  if (known.length > 1 && new Set(known).size > 1) basics[0]!.cells.forEach((c, i) => { if (asks[i] === Math.min(...known)) c.best = true; });
-  sections.push({ title: "The basics", rows: basics });
+  if (known.length > 1 && new Set(known).size > 1) rows[0]!.cells.forEach((c, i) => { if (asks[i] === Math.min(...known)) c.best = true; });
+  return rows;
+}
 
-  const value: CompareRow[] = [
+/** How each asking price sits among the other listings in the search that showed the home. */
+function priceContext(homes: Home[], intent: Intent, price: Price): CompareRow[] {
+  return [
     numRow("Price per sqft", homes, (h) => h.seen?.priceContext?.ppsf, (v) => (intent === "rent" ? `$${v.toFixed(2)}/sqft` : `$${v.toLocaleString()}/sqft`), 1),
     textRow("vs similar listings", homes, (h) => {
       const x = h.seen?.priceContext;
@@ -168,23 +186,22 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
       return p ? `${price(p.price)} (${new Date(p.date).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}${p.days ? `, ${p.days} days` : ""})` : undefined;
     }),
   ];
-  sections.push({ title: "Price context", rows: value });
+}
 
-  // The user's criteria, as their latest search checked them. Union across homes, in ledger order.
+/** The user's criteria as their latest search checked them: every criterion any of the homes was checked against, in ledger order. */
+function criteria(homes: Home[]): CompareRow[] {
   const ledger = new Map<string, Criterion>();
   for (const h of homes) for (const c of h.seen?.ledger ?? []) if (isActive(c) && !ledger.has(c.id)) ledger.set(c.id, c);
-  if (ledger.size) {
-    sections.push({
-      title: "Your criteria",
-      rows: [...ledger.values()].map((c) => textRow(`${c.label}${c.mode === "filter" ? "" : " (nice)"}`, homes, (h) => {
-        if (!h.seen) return { text: "Not in a recent search", status: "unknown" };
-        const r = h.seen.receipts.find((x) => x.criterionId === c.id);
-        return r ? { text: r.evidence, status: r.status } : { text: "Not checked in this home's search", status: "unknown" };
-      })),
-    });
-  }
+  return [...ledger.values()].map((c) => textRow(`${c.label}${c.mode === "filter" ? "" : " (nice)"}`, homes, (h) => {
+    // A home that wasn't checked is unknown, never a pass.
+    if (!h.seen) return { text: "Not in a recent search", status: "unknown" };
+    const r = h.seen.receipts.find((x) => x.criterionId === c.id);
+    return r ? { text: r.evidence, status: r.status } : { text: "Not checked in this home's search", status: "unknown" };
+  }));
+}
 
-  const recRows: CompareRow[] = [
+function publicRecord(homes: Home[]): CompareRow[] {
+  return [
     textRow("Garage", homes, (h) => feature(h.record, (f) => `Yes${f.garageSpaces ? `, ${f.garageSpaces} space${f.garageSpaces === 1 ? "" : "s"}` : ""}`, "None on record", (f) => f.garage ?? (f.garageSpaces ? true : undefined))),
     textRow("Pool", homes, (h) => feature(h.record, (f) => `Yes${f.poolType ? ` (${f.poolType.toLowerCase()})` : ""}`, "None on record", (f) => f.pool)),
     textRow("Fireplace", homes, (h) => feature(h.record, () => "Yes", "None on record", (f) => f.fireplace)),
@@ -196,9 +213,10 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
     textRow("Roof", homes, (h) => h.record?.features?.roofType),
     textRow("View", homes, (h) => h.record?.features?.viewType),
   ];
-  if (homes.some((h) => h.record)) sections.push({ title: "Public record", rows: recRows });
+}
 
-  const aroundRows: CompareRow[] = [
+function surroundings(homes: Home[]): CompareRow[] {
+  return [
     textRow("Flood zone", homes, (h) => {
       const f = h.around.flood;
       if (!f) return undefined;
@@ -210,11 +228,6 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
     textRow("School district", homes, (h) => (h.around.districts?.length ? describeDistricts(h.around.districts) : undefined)),
     ...NEARBY.map((c) => numRow(`Nearest ${PLACE_CATEGORIES[c].label}`, homes, (h) => h.around.places.get(c)?.meters, (v, h) => `${dist(v)}, ${h.around.places.get(c)!.name}`, 1)),
   ];
-  sections.push({ title: "Surroundings", rows: aroundRows });
-
-  for (const s of sections) s.rows = s.rows.filter((r) => r.cells.some((c) => c.text !== "—"));
-  const anchors = homes.find((h) => h.seen?.anchors.length)?.seen?.anchors ?? [];
-  return { view: "compare", intent, homes: homes.map(cardOf), sections: sections.filter((s) => s.rows.length), anchors, notes };
 }
 
 function latestTax(rec: PropertyRecord | null): number | undefined {
