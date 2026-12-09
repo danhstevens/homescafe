@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { config } from "./config.ts";
 import { createServer } from "./mcp.ts";
 import { widgetHtml } from "./widget.ts";
+import { handleImage } from "./data/imagery.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -33,9 +35,13 @@ const httpServer = Bun.serve({
   port: config.port,
   idleTimeout: 120,
   routes: {
-    "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), cacheOnly: config.cacheOnly }),
+    "/health": () => Response.json({ ok: true, rentcast: Boolean(config.rentcastKey), streetView: Boolean(config.googleKey), places: existsSync(config.placesPath), cacheOnly: config.cacheOnly }),
     // Dev convenience: view the bare widget in a browser.
     "/widget-preview": async () => new Response(await widgetHtml(), { headers: { "Content-Type": "text/html" } }),
+    // Dev only: widget + fake host running the demo search against this server.
+    "/dev/preview": async () => process.env.NODE_ENV === "production"
+      ? new Response("Not found", { status: 404 })
+      : new Response(await (await import("./dev-preview.ts")).previewHtml(), { headers: { "Content-Type": "text/html" } }),
   },
   async fetch(req) {
     const url = new URL(req.url);
@@ -43,6 +49,7 @@ const httpServer = Bun.serve({
       if (req.method === "OPTIONS") return withCors(new Response(null, { status: 204 }));
       return withCors(await handleMcp(req));
     }
+    if (url.pathname.startsWith("/img/") && req.method === "GET") return withCors(await handleImage(url));
     return new Response("Not found", { status: 404 });
   },
 });

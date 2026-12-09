@@ -6,12 +6,12 @@ DOMAIN=${DOMAIN:-45-77-6-101.sslip.io}
 cd "$(dirname "$0")/.."
 
 rsync -az --delete \
-  --exclude /node_modules --exclude /data --exclude /.env --exclude /.git --exclude '*.sqlite*' \
+  --exclude /node_modules --exclude /data --exclude /.env --exclude /.git --exclude /.claude --exclude '*.sqlite*' \
   ./ "$HOST:/opt/homescafe/app/"
 
 if [[ "${1:-}" == "--env" ]]; then
   # Straight from this machine to the server; the keys never pass through anything else.
-  grep -vE '^(PUBLIC_URL|PORT|CACHE_PATH|NODE_ENV)=' .env | ssh "$HOST" 'cat > /opt/homescafe/app/.env && chmod 640 /opt/homescafe/app/.env'
+  grep -vE '^(PUBLIC_URL|PORT|CACHE_PATH|PLACES_PATH|NODE_ENV)=' .env | ssh "$HOST" 'cat > /opt/homescafe/app/.env && chmod 640 /opt/homescafe/app/.env'
 fi
 
 ssh "$HOST" DOMAIN="$DOMAIN" 'bash -s' <<'REMOTE'

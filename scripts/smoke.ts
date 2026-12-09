@@ -1,6 +1,9 @@
-// Drives the running server with the official MCP client over Streamable HTTP.
+// Drives a running server with the official MCP client over Streamable HTTP.
+//   bun scripts/smoke.ts [url]     (default http://localhost:8787/mcp)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { DEMO } from "./demo.ts";
+import type { SearchResult } from "../src/search.ts";
 
 const url = process.argv[2] ?? "http://localhost:8787/mcp";
 const client = new Client({ name: "smoke", version: "0" });
@@ -8,30 +11,29 @@ await client.connect(new StreamableHTTPClientTransport(new URL(url)));
 console.log("server instructions:", client.getInstructions()?.slice(0, 80), "…");
 
 const { tools } = await client.listTools();
-for (const t of tools) console.log("tool:", t.name, JSON.stringify(t._meta), JSON.stringify(t.annotations));
+for (const t of tools) console.log("tool:", t.name, JSON.stringify(t._meta));
 
 const { resources } = await client.listResources();
-console.log("resources:", resources.map((r) => `${r.uri} (${r.mimeType})`));
 const res = await client.readResource({ uri: resources[0]!.uri });
 const c = res.contents[0] as { text: string; mimeType: string; _meta: unknown };
-console.log("widget html:", c.text.length, "bytes", c.mimeType, JSON.stringify(c._meta));
+console.log("widget:", resources[0]!.uri, c.text.length, "bytes", c.mimeType, JSON.stringify(c._meta));
 
-const r = await client.callTool({
-  name: "search_homes",
-  arguments: {
-    area: { city: process.env.CITY ?? "Denver", state: process.env.STATE ?? "CO" },
-    intent: process.env.INTENT ?? "buy",
-    criteria: [
-      { label: "3+ beds", tier: "listed", mode: "filter", check: { kind: "field", field: "bedrooms", op: ">=", value: 3 } },
-      { label: "Under $750K", tier: "listed", mode: "filter", check: { kind: "field", field: "price", op: "<=", value: 750000 } },
-      { label: "Built after 1990", tier: "listed", mode: "preference", check: { kind: "field", field: "yearBuilt", op: ">=", value: 1990 } },
-      { label: "Under 30 min to downtown at rush hour", tier: "computed", mode: "filter", check: { kind: "other" } },
-      { label: "Quiet street", tier: "judged", mode: "preference", check: { kind: "other" } },
-    ],
-  },
-});
-console.log("isError:", r.isError);
+const criteria = [
+  ...DEMO.criteria,
+  { label: "Mostly white neighborhood", tier: "judged" as const, mode: "preference" as const, check: { kind: "other" as const } },
+];
+const t0 = performance.now();
+const r = await client.callTool({ name: "search_homes", arguments: { ...DEMO, criteria } });
+console.log(`\nsearch_homes: ${Math.round(performance.now() - t0)} ms, isError ${r.isError ?? false}\n`);
 console.log((r.content as { text: string }[])[0]!.text);
-const sc = r.structuredContent as { results: unknown[] };
-console.log("structured results:", sc.results.length, JSON.stringify(sc.results[0] ?? null).slice(0, 600));
+const sc = r.structuredContent as SearchResult;
+console.log(`\nstructured: ${sc.results.length} results, ${sc.nearMisses.length} near misses, ${sc.relaxations.length} relaxations, photos ${JSON.stringify(sc.results[0]?.photos)}`);
+
+const photo = sc.results[0]?.photos?.streetView ?? sc.results[0]?.photos?.satellite;
+if (photo) {
+  const img = await fetch(photo);
+  console.log("photo:", img.status, img.headers.get("content-type"), (await img.arrayBuffer()).byteLength, "bytes");
+  const forged = await fetch(photo.replace(/s=[^&]+/, "s=forged"));
+  console.log("forged signature:", forged.status);
+}
 await client.close();

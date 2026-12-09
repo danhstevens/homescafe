@@ -1,11 +1,13 @@
 import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { connectBridge } from "./bridge.ts";
+import { connectBridge, type Bridge } from "./bridge.ts";
 import type { HomeCard, SearchResult } from "../src/search.ts";
-import type { Criterion } from "../src/engine/ledger.ts";
+import type { Criterion, CriterionInput } from "../src/engine/ledger.ts";
 import type { Status } from "../src/engine/evaluate.ts";
+import type { Relaxation } from "../src/engine/relax.ts";
 
 const ICON: Record<Status, string> = { met: "✓", missed: "✕", unknown: "?" };
+const INLINE_CARDS = 6;
 
 function fmtPrice(n: number | undefined, intent: "buy" | "rent") {
   if (n == null) return "Price n/a";
@@ -13,83 +15,239 @@ function fmtPrice(n: number | undefined, intent: "buy" | "rent") {
   return n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${Math.round(n / 1000)}K`;
 }
 
-function Ledger({ ledger }: { ledger: Criterion[] }) {
-  if (!ledger.length) return null;
+const counts = (c: Criterion) => !c.declined && c.check.kind !== "other";
+
+function toInput(c: Criterion): CriterionInput {
+  return { id: c.id, label: c.label, tier: c.tier, mode: c.mode, weight: c.weight, check: c.check, proxy: c.proxy };
+}
+
+// ---------------------------------------------------------------- ledger
+
+function Chip({ c, busy, onToggle, onRemove, onInfo, open }: {
+  c: Criterion; busy: boolean; open: boolean;
+  onToggle: () => void; onRemove: () => void; onInfo: () => void;
+}) {
+  const pending = Boolean(c.note) && counts(c);
   return (
-    <div class="ledger" aria-label="Your criteria">
-      {ledger.map((c) => (
-        <span key={c.id} class={`chip tier-${c.tier} mode-${c.mode}`} title={c.note ?? `${c.tier} · ${c.mode}`}>
-          <span class="chip-mode">{c.mode === "filter" ? "Must" : "Nice"}</span>
-          {c.label}
-          {c.note && <span class="chip-note">?</span>}
-        </span>
+    <span class={`chip tier-${c.tier} mode-${c.mode}${c.declined ? " declined" : ""}${open ? " open" : ""}`}>
+      {c.declined
+        ? <span class="chip-mode">Not used</span>
+        : <button class="chip-mode" disabled={busy} onClick={onToggle}
+            title={c.mode === "filter" ? "Must-have: homes that miss it are left out. Click to make it a nice-to-have." : "Nice-to-have: affects ranking only. Click to make it a must-have."}>
+            {c.mode === "filter" ? "Must" : "Nice"}
+          </button>}
+      <button class="chip-label" onClick={onInfo} aria-expanded={open} title="How this is checked">
+        {c.label}{(c.note || c.check.kind === "other") && <span class={`chip-flag${pending ? " warn" : ""}`}>{pending ? "!" : "?"}</span>}
+      </button>
+      <button class="chip-x" disabled={busy} onClick={onRemove} aria-label={`Remove ${c.label}`} title="Remove">×</button>
+    </span>
+  );
+}
+
+const TIER_TEXT: Record<Criterion["tier"], string> = {
+  listed: "Listed: from the listing or public records",
+  computed: "Computed: measured from map and government data",
+  judged: "Judged: a matter of taste we can't measure directly",
+};
+
+function Ledger({ ledger, busy, onChange }: { ledger: Criterion[]; busy: boolean; onChange: (next: Criterion[]) => void }) {
+  const [info, setInfo] = useState<string | null>(null);
+  if (!ledger.length) return null;
+  const shown = ledger.find((c) => c.id === info);
+  return (
+    <div class="ledger-wrap">
+      <div class="ledger" aria-label="Your criteria">
+        {ledger.map((c) => (
+          <Chip key={c.id} c={c} busy={busy} open={info === c.id}
+            onInfo={() => setInfo(info === c.id ? null : c.id)}
+            onToggle={() => onChange(ledger.map((x) => (x.id === c.id ? { ...x, mode: x.mode === "filter" ? "preference" : "filter" } : x)))}
+            onRemove={() => onChange(ledger.filter((x) => x.id !== c.id))} />
+        ))}
+      </div>
+      {shown && (
+        <div class="chip-info">
+          <strong>{shown.label}</strong> · {TIER_TEXT[shown.tier]}{shown.proxy ? ` (proxy: ${shown.proxy})` : ""}
+          {shown.method && <div>{shown.method}</div>}
+          {shown.note && <div class="chip-note">{shown.note}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Relaxations({ items, busy, onApply }: { items: Relaxation[]; busy: boolean; onApply: (r: Relaxation) => void }) {
+  if (!items.length) return null;
+  return (
+    <div class="relax">
+      <span class="relax-title">What would open this up</span>
+      {items.slice(0, 4).map((r) => (
+        <button key={`${r.criterionId}-${r.label}`} class="relax-btn" disabled={busy} onClick={() => onApply(r)}>
+          {r.label} <span class="relax-n">+{r.adds.toLocaleString()}{r.atLeast ? "+" : ""}</span>
+        </button>
       ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- cards
+
+function Photo({ home }: { home: HomeCard }) {
+  const p = home.photos;
+  const [kind, setKind] = useState<"sv" | "sat">(p?.streetView ? "sv" : "sat");
+  const [failed, setFailed] = useState(false);
+  if (!p || failed) return <div class="photo photo-none">No photo</div>;
+  const src = kind === "sv" && p.streetView ? p.streetView : p.satellite;
+  return (
+    <div class="photo">
+      <img src={src} alt={`${kind === "sv" ? "Street view" : "Satellite view"} of ${home.address}`} loading="lazy"
+        onError={() => (kind === "sv" ? setKind("sat") : setFailed(true))} />
+      {kind === "sat" && <span class="pin" aria-hidden="true" />}
+      {p.streetView && (
+        <button class="photo-toggle" onClick={() => setKind(kind === "sv" ? "sat" : "sv")}>
+          {kind === "sv" ? "Satellite" : "Street"}
+        </button>
+      )}
+      <span class="attrib">{kind === "sv" ? "Google Street View" : "Esri, Maxar"}</span>
     </div>
   );
 }
 
 function Card({ home, intent, ledger, openLink }: { home: HomeCard; intent: "buy" | "rent"; ledger: Criterion[]; openLink: (h: string) => void }) {
   const [open, setOpen] = useState(false);
-  const labels = useMemo(() => new Map(ledger.map((c) => [c.id, c.label])), [ledger]);
+  const byId = useMemo(() => new Map(ledger.map((c) => [c.id, c])), [ledger]);
   const facts = [
     home.bedrooms != null && `${home.bedrooms} bd`,
     home.bathrooms != null && `${home.bathrooms} ba`,
     home.squareFootage && `${home.squareFootage.toLocaleString()} sqft`,
     home.yearBuilt && `built ${home.yearBuilt}`,
   ].filter(Boolean).join(" · ");
-  const checked = home.receipts.filter((r) => ledger.find((c) => c.id === r.criterionId)?.check.kind !== "other");
+  const checked = home.receipts.filter((r) => { const c = byId.get(r.criterionId); return c && counts(c); });
   const met = checked.filter((r) => r.status === "met").length;
+  const unknown = checked.filter((r) => r.status === "unknown").length;
   return (
-    <article class="card">
-      <header class="card-head">
-        <div>
+    <article class={`card${home.nearMiss ? " near" : ""}`}>
+      <Photo home={home} />
+      <div class="card-body">
+        <header class="card-head">
           <div class="price">{fmtPrice(home.price, intent)}</div>
           <div class="addr">{home.address}{home.city ? `, ${home.city}` : ""}</div>
           <div class="facts">{facts || home.propertyType}</div>
-        </div>
-        {checked.length > 0 && <div class="fit" title="Criteria met">{met}/{checked.length}</div>}
-      </header>
-      <button class="receipt-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {open ? "Hide receipt" : "Show receipt"}
-      </button>
-      {open && (
-        <ul class="receipt">
-          {home.receipts.map((r) => (
-            <li key={r.criterionId} class={`r-${r.status}`}>
-              <span class="r-icon" aria-label={r.status}>{ICON[r.status]}</span>
-              <span class="r-label">{labels.get(r.criterionId)}</span>
-              <span class="r-ev">{r.evidence}</span>
-            </li>
+        </header>
+        {home.nearMiss && (
+          <div class="miss-badge">Misses “{home.nearMiss.label}”{home.nearMiss.gap ? `: ${home.nearMiss.gap}` : ""}</div>
+        )}
+        {checked.length > 0 && (
+          <button class="receipt-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+            <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · {open ? "hide receipt" : "show receipt"}
+          </button>
+        )}
+        {open && (
+          <ul class="receipt">
+            {home.receipts.filter((r) => !byId.get(r.criterionId)?.declined).map((r) => (
+              <li key={r.criterionId} class={`r-${r.status}`}>
+                <span class="r-icon" aria-label={r.status}>{ICON[r.status]}</span>
+                <span class="r-label">{byId.get(r.criterionId)?.label}{byId.get(r.criterionId)?.mode === "filter" ? "" : " (nice)"}</span>
+                <span class="r-ev">{r.evidence}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <footer class="links">
+          {home.links.map((l) => (
+            <a key={l.href} href={l.href} onClick={(e) => { e.preventDefault(); openLink(l.href); }}>{l.label} ↗</a>
           ))}
-        </ul>
-      )}
-      <footer class="links">
-        {home.links.map((l) => (
-          <a key={l.href} href={l.href} onClick={(e) => { e.preventDefault(); openLink(l.href); }}>{l.label} ↗</a>
-        ))}
-      </footer>
+        </footer>
+      </div>
     </article>
   );
 }
 
+function Cards({ homes, intent, ledger, bridge, expanded }: { homes: HomeCard[]; intent: "buy" | "rent"; ledger: Criterion[]; bridge: Bridge; expanded: boolean }) {
+  const [all, setAll] = useState(false);
+  const list = all || expanded ? homes : homes.slice(0, INLINE_CARDS);
+  return (
+    <>
+      <div class="cards">{list.map((h) => <Card key={h.id} home={h} intent={intent} ledger={ledger} openLink={bridge.openLink} />)}</div>
+      {list.length < homes.length && <button class="more" onClick={() => setAll(true)}>Show all {homes.length}</button>}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- app
+
 function Widget() {
   const [data, setData] = useState<SearchResult | null>(null);
+  const [history, setHistory] = useState<SearchResult[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [refineError, setRefineError] = useState<string | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const bridge = useMemo(() => connectBridge<SearchResult>({ onResult: setData, onTheme: setTheme }), []);
+  const [mode, setMode] = useState("inline");
+  const bridge = useMemo(() => connectBridge<SearchResult>({ onResult: (r) => { setData(r); setHistory([]); }, onTheme: setTheme, onDisplayMode: setMode }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+
+  async function rerun(ledger: Criterion[], what: string) {
+    if (!data) return;
+    setBusy(true);
+    setRefineError(null);
+    try {
+      const args = { area: data.query.area, intent: data.intent, criteria: ledger.map(toInput) };
+      const { data: next, text } = await bridge.callTool<SearchResult>("search_homes", args);
+      if (!next || next.error) throw new Error(next?.error ?? "No result");
+      setHistory((h) => [...h, data]);
+      setData(next);
+      bridge.tellModel(`The user changed the search in the HomesCafe widget (${what}). Use these results for follow-up questions:\n${text}`);
+    } catch (err) {
+      setRefineError(err instanceof Error ? err.message : "Couldn't update the search");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function applyRelaxation(r: Relaxation) {
+    if (!data) return;
+    const next = data.ledger.map((c) => (c.id !== r.criterionId ? c
+      : "mode" in r.change ? { ...c, mode: r.change.mode }
+      : { ...c, check: r.change.check, label: r.change.label }));
+    void rerun(next, r.label);
+  }
+
+  function undo() {
+    const prev = history[history.length - 1];
+    if (!prev) return;
+    setHistory(history.slice(0, -1));
+    setData(prev);
+    bridge.tellModel(`The user undid their last change in the HomesCafe widget; the criteria are back to: ${prev.ledger.map((c) => `${c.label} (${c.mode})`).join(", ")}.`);
+  }
 
   if (!data) return <div class="empty">Checking homes against your criteria…</div>;
   if (data.error) return <div class="empty error">{data.error}</div>;
+  const expanded = mode === "fullscreen";
+  const kind = data.intent === "rent" ? "rentals" : "homes for sale";
   return (
-    <div class="wrap">
-      <div class="summary">
-        <strong>{data.totals.matches}</strong> of {data.totals.inArea} {data.intent === "rent" ? "rentals" : "homes for sale"} in {data.areaLabel} fit your must-haves
-        {data.source.truncated && <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>}
+    <div class={`wrap${busy ? " busy" : ""}`}>
+      <div class="top">
+        <div class="summary">
+          <strong>{data.totals.matches.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} in {data.areaLabel} fit your must-haves
+          {data.source.truncated && <div class="coverage">Checked {data.totals.inArea.toLocaleString()} of {data.source.totalAvailable.toLocaleString()} active listings here. Narrow to a ZIP or radius for full coverage.</div>}
+        </div>
+        <div class="actions">
+          {history.length > 0 && <button class="ghost" disabled={busy} onClick={undo}>Undo</button>}
+          {bridge.canExpand() && <button class="ghost" onClick={() => bridge.expand(expanded ? "inline" : "fullscreen")}>{expanded ? "Collapse" : "Expand"}</button>}
+        </div>
       </div>
-      <Ledger ledger={data.ledger} />
+      <Ledger ledger={data.ledger} busy={busy} onChange={(next) => void rerun(next, "edited criteria")} />
+      {busy && <div class="status">Re-checking homes…</div>}
+      {refineError && <div class="status error">{refineError}</div>}
+      <Relaxations items={data.relaxations} busy={busy} onApply={applyRelaxation} />
       {data.results.length === 0
-        ? <div class="empty">Nothing passes every must-have. Try turning one into a nice-to-have.</div>
-        : <div class="cards">{data.results.map((h) => <Card key={h.id} home={h} intent={data.intent} ledger={data.ledger} openLink={bridge.openLink} />)}</div>}
+        ? <div class="empty">Nothing passes every must-have.{data.relaxations.length ? " Try one of the options above." : " Try turning one into a nice-to-have."}</div>
+        : <Cards key={`m-${history.length}`} homes={data.results} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />}
+      {data.nearMisses.length > 0 && (
+        <section class="near-wrap">
+          <h3>Almost: {data.totals.nearMisses.toLocaleString()} miss just one must-have</h3>
+          <Cards key={`n-${history.length}`} homes={data.nearMisses} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} />
+        </section>
+      )}
     </div>
   );
 }

@@ -1,0 +1,166 @@
+import type { Listing } from "../data/rentcast.ts";
+import { geocode, type Place } from "../data/geocode.ts";
+import { travelMinutes } from "../data/routing.ts";
+import { floodStatus } from "../data/flood.ts";
+import { nearestBusyRoad } from "../data/roads.ts";
+import { nearestPlaces, PLACE_CATEGORIES } from "../data/places.ts";
+import { fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
+import { isActive, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
+import type { ComputedReceipts, Receipt } from "./evaluate.ts";
+
+/**
+ * Runs the computed-tier checks (commute, places, distance, flood, busy roads) for
+ * a set of listings. Each check pulls area data in bulk and tests homes locally.
+ * Checks share a time budget; one that runs over keeps going in the background
+ * (filling the cache) and its homes read "still loading" instead of a guess.
+ */
+export type Enrichment = {
+  computed: ComputedReceipts;
+  /** Evidence to show when a check couldn't run for a home. */
+  pending: Map<string, string>;
+  /** Resolved method text, e.g. naming the geocoded destination. */
+  methods: Map<string, string>;
+  anchors: Map<string, Place>;
+};
+
+const COMPUTED_KINDS = new Set(["commute", "near", "distance", "flood", "busyRoad"]);
+const SOURCE: Record<string, string> = {
+  commute: "routing", near: "OpenStreetMap places", distance: "the map", flood: "FEMA flood maps", busyRoad: "Census road data",
+};
+
+/** Search radius for a "near" check: wide enough to price a 2x relaxation. */
+export const nearSearchMiles = (withinMiles: number) => Math.min(25, Math.max(withinMiles * 2.5, withinMiles + 1));
+/** Commute relaxation step, so routing covers it. */
+export const COMMUTE_STEP = 10;
+
+const pt = (l: Listing): LatLng => ({ lat: l.latitude!, lng: l.longitude! });
+const round = (n: number) => Math.round(n);
+
+export function needsEnrichment(ledger: Criterion[]) {
+  return ledger.some((c) => isActive(c) && COMPUTED_KINDS.has(c.check.kind));
+}
+
+export async function enrich(listings: Listing[], ledger: Criterion[], focus: LatLng | undefined, budgetMs: number): Promise<Enrichment> {
+  const out: Enrichment = { computed: new Map(), pending: new Map(), methods: new Map(), anchors: new Map() };
+  const crits = ledger.filter((c) => isActive(c) && COMPUTED_KINDS.has(c.check.kind));
+  if (!crits.length || !listings.length) return out;
+
+  const done = new Set<string>();
+  const jobs = crits.map((c) => {
+    const t0 = performance.now();
+    return run(c, listings, focus, out)
+      .then(() => console.log(`enrich ${c.check.kind} ${listings.length} homes ${Math.round(performance.now() - t0)}ms`))
+      .catch((err) => {
+        console.error(`enrich ${c.check.kind} failed:`, err instanceof Error ? err.message : err);
+        out.pending.set(c.id, `Couldn't reach ${SOURCE[c.check.kind]} right now`);
+      })
+      .finally(() => done.add(c.id));
+  });
+  await Promise.race([Promise.all(jobs), Bun.sleep(budgetMs)]);
+  for (const c of crits) {
+    if (!done.has(c.id)) out.pending.set(c.id, `Still loading ${SOURCE[c.check.kind]} for this area; ask again in a minute`);
+  }
+  // A job that finishes late must not change a result we've already returned.
+  const snapshot: Enrichment = { computed: new Map([...out.computed].filter(([id]) => done.has(id))), pending: out.pending, methods: out.methods, anchors: out.anchors };
+  return snapshot;
+}
+
+async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined, out: Enrichment): Promise<void> {
+  const receipts = new Map<string, Receipt>();
+  const put = (l: Listing, status: Receipt["status"], evidence: string, value?: number) =>
+    receipts.set(l.id, { criterionId: c.id, status, evidence, value });
+  const check = c.check;
+
+  switch (check.kind) {
+    case "commute": {
+      if (check.mode === "transit") return; // noted in the ledger; stays unknown
+      const dest = await geocode(check.to, focus);
+      if (!dest) { out.pending.set(c.id, `Couldn't find "${check.to}" on the map`); return; }
+      out.anchors.set(c.id, dest);
+      out.methods.set(c.id, `${c.method} to ${dest.label}`);
+      await commute(check, dest, listings, put);
+      break;
+    }
+    case "distance": {
+      const dest = await geocode(check.to, focus);
+      if (!dest) { out.pending.set(c.id, `Couldn't find "${check.to}" on the map`); return; }
+      out.anchors.set(c.id, dest);
+      out.methods.set(c.id, `Straight-line distance to ${dest.label} (OpenStreetMap)`);
+      for (const l of listings) {
+        const mi = haversine(pt(l), dest) / M_PER_MILE;
+        put(l, mi <= check.withinMiles ? "met" : "missed", `${fmtMiles(mi * M_PER_MILE)} away, straight line`, mi);
+      }
+      break;
+    }
+    case "near": {
+      const searchMi = nearSearchMiles(check.withinMiles);
+      const label = PLACE_CATEGORIES[check.place].label;
+      const res = await nearestPlaces(listings.map(pt), check.place, searchMi * M_PER_MILE);
+      listings.forEach((l, i) => {
+        const hit = res[i];
+        if (!hit) return put(l, "missed", `No ${label} mapped within ${fmtMiles(searchMi * M_PER_MILE)} (OpenStreetMap)`);
+        const mi = hit.meters / M_PER_MILE;
+        put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${hit.meters < 30 ? "on site" : `${fmtMiles(hit.meters)} straight line`} (OpenStreetMap)`, mi);
+      });
+      break;
+    }
+    case "flood": {
+      const res = await floodStatus(listings.map(pt));
+      listings.forEach((l, i) => {
+        const s = res[i]!;
+        switch (s.kind) {
+          case "high": return put(l, "missed", `In FEMA high-risk flood zone ${s.zone} (FEMA NFHL)`);
+          case "moderate": return put(l, check.avoid === "moderate" ? "missed" : "met", `Zone ${s.zone}, moderate risk (0.2% annual chance), outside the high-risk zone (FEMA NFHL)`);
+          case "minimal": return put(l, "met", `Outside mapped flood zones, panel ${s.panel} (FEMA NFHL)`);
+          case "unmapped": return put(l, "unknown", "No FEMA flood map covers this spot");
+        }
+      });
+      break;
+    }
+    case "busyRoad": {
+      const minM = check.minFeet * M_PER_FOOT;
+      const res = await nearestBusyRoad(listings.map(pt), minM);
+      listings.forEach((l, i) => {
+        const hit = res[i];
+        if (!hit) return put(l, "met", `No highway or major road within ${Math.round(check.minFeet).toLocaleString()} ft (Census TIGER)`);
+        const ft = hit.meters / M_PER_FOOT;
+        put(l, "missed", `${Math.round(ft / 10) * 10} ft from ${hit.name || `a ${hit.kind}`} (Census TIGER)`, ft);
+      });
+      break;
+    }
+    default:
+      return;
+  }
+  out.computed.set(c.id, receipts);
+}
+
+const MAX_SPEED_MPS = { drive: 36, bike: 9, walk: 2.2 }; // generous upper bounds for a straight-line lower bound
+
+async function commute(
+  check: CheckOf<"commute">, dest: Place, listings: Listing[],
+  put: (l: Listing, s: Receipt["status"], ev: string, v?: number) => void,
+) {
+  const mode = check.mode as "drive" | "bike" | "walk";
+  const factor = mode === "drive" && check.rushHour ? RUSH_HOUR_FACTOR : 1;
+  const ceiling = check.maxMinutes + COMMUTE_STEP;
+  // Homes provably too far are settled without routing them.
+  const toRoute: Listing[] = [];
+  for (const l of listings) {
+    const m = haversine(pt(l), dest);
+    const lb = (m / MAX_SPEED_MPS[mode] / 60) * factor;
+    if (lb > ceiling * 1.5) put(l, "missed", `At least ${round(lb)} min: ${fmtMiles(m)} away in a straight line`, lb);
+    else toRoute.push(l);
+  }
+  const mins = await travelMinutes(toRoute.map(pt), dest, mode);
+  toRoute.forEach((l, i) => {
+    const free = mins[i];
+    if (free === undefined) return put(l, "unknown", "Routing service didn't answer for this home; ask again in a minute");
+    if (free === null) return put(l, "unknown", "No route found");
+    const est = free * factor;
+    const ok = est <= check.maxMinutes;
+    const ev = factor !== 1
+      ? `~${round(est)} min at rush hour (${round(free)} min free-flow × ${RUSH_HOUR_FACTOR}, estimate)`
+      : `${round(free)} min ${mode === "drive" ? "drive, free-flow" : mode === "bike" ? "by bike" : "walk"} (OSRM)`;
+    put(l, ok ? "met" : "missed", ev, est);
+  });
+}

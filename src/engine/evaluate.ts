@@ -1,8 +1,15 @@
 import type { Listing } from "../data/rentcast.ts";
-import type { Criterion, ListedField } from "./ledger.ts";
+import type { PropertyRecord } from "../data/records.ts";
+import { isActive, type CheckOf, type Criterion, type ListedField } from "./ledger.ts";
 
 export type Status = "met" | "missed" | "unknown";
-export type Receipt = { criterionId: string; status: Status; evidence: string };
+export type Receipt = {
+  criterionId: string;
+  status: Status;
+  evidence: string;
+  /** The measured number behind the verdict (price, minutes, miles, feet), for near misses and relaxations. */
+  value?: number;
+};
 
 export type Evaluated = {
   listing: Listing;
@@ -14,7 +21,17 @@ export type Evaluated = {
   unknowns: number;
 };
 
-const money = (n: number) => (n >= 1000 ? `$${Math.round(n / 1000).toLocaleString()}K` : `$${n.toLocaleString()}`);
+/** Receipts produced by async enrichment (commute, flood, places...), keyed by criterion then listing. */
+export type ComputedReceipts = Map<string, Map<string, Receipt>>;
+export type Context = {
+  computed?: ComputedReceipts;
+  /** Property records by listing id: null = no record exists, absent = not looked up. */
+  records?: Map<string, PropertyRecord | null>;
+  /** Per-criterion fallback evidence when a computed check couldn't run (e.g. "still loading"). */
+  pending?: Map<string, string>;
+};
+
+export const money = (n: number) => (n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M` : n >= 1000 ? `$${Math.round(n / 1000).toLocaleString()}K` : `$${n.toLocaleString()}`);
 
 function fieldValue(l: Listing, f: ListedField): number | string | undefined {
   switch (f) {
@@ -24,7 +41,7 @@ function fieldValue(l: Listing, f: ListedField): number | string | undefined {
   }
 }
 
-function describe(f: ListedField, v: number | string, intent: "buy" | "rent"): string {
+export function describeField(f: ListedField, v: number | string, intent: "buy" | "rent"): string {
   switch (f) {
     case "price": return intent === "rent" ? `$${Number(v).toLocaleString()}/mo` : money(Number(v));
     case "bedrooms": return `${v} bed`;
@@ -39,42 +56,88 @@ function describe(f: ListedField, v: number | string, intent: "buy" | "rent"): s
   }
 }
 
-export function checkCriterion(l: Listing, c: Criterion, intent: "buy" | "rent"): Receipt {
-  const r = (status: Status, evidence: string): Receipt => ({ criterionId: c.id, status, evidence });
-  const check = c.check;
-  if (check.kind === "other") return r("unknown", c.note ?? "Not checked");
+const FIELD_NAMES: Partial<Record<ListedField, string>> = { hoaFee: "an HOA fee", squareFootage: "square footage", lotSize: "lot size", yearBuilt: "year built", pricePerSqft: "price per sqft", daysOnMarket: "days on market", propertyType: "property type" };
 
-  let v = fieldValue(l, check.field);
+export function compare(n: number, op: "<=" | ">=" | "=", target: number) {
+  return op === "<=" ? n <= target : op === ">=" ? n >= target : n === target;
+}
+
+function checkField(l: Listing, c: Criterion, check: CheckOf<"field">, intent: "buy" | "rent"): Receipt {
+  const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
+  const v = fieldValue(l, check.field);
   // A listing with no HOA field is not proof of $0 HOA; leave unknown.
-  if (v == null) return r("unknown", `Listing doesn't state ${check.field === "hoaFee" ? "an HOA fee" : check.field}`);
-  const ev = `${describe(check.field, v, intent)} (listing)`;
-
+  if (v == null) return r("unknown", `Listing doesn't state ${FIELD_NAMES[check.field] ?? check.field}`);
+  const ev = `${describeField(check.field, v, intent)} (listing)`;
   if (check.op === "in" || typeof check.value === "string" || Array.isArray(check.value)) {
     const want = (Array.isArray(check.value) ? check.value : [String(check.value)]).map((s) => s.toLowerCase());
     return r(want.includes(String(v).toLowerCase()) ? "met" : "missed", ev);
   }
-  const n = Number(v);
-  const target = check.value;
-  const ok = check.op === "<=" ? n <= target : check.op === ">=" ? n >= target : n === target;
-  return r(ok ? "met" : "missed", ev);
+  return r(compare(Number(v), check.op, check.value) ? "met" : "missed", ev, Number(v));
 }
 
-export function evaluate(listings: Listing[], ledger: Criterion[], intent: "buy" | "rent"): Evaluated[] {
-  const prefs = ledger.filter((c) => c.mode === "preference" && c.check.kind !== "other");
-  const totalWeight = prefs.reduce((s, c) => s + c.weight, 0);
-  return listings.map((listing) => {
-    const receipts = ledger.map((c) => checkCriterion(listing, c, intent));
-    const byId = new Map(receipts.map((r) => [r.criterionId, r]));
-    const misses = ledger.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "missed").map((c) => c.id);
-    let got = 0;
-    for (const c of prefs) {
-      const s = byId.get(c.id)!.status;
-      got += c.weight * (s === "met" ? 1 : s === "unknown" ? 0.4 : 0);
+function checkRecord(l: Listing, c: Criterion, check: CheckOf<"record">, records?: Context["records"]): Receipt {
+  const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
+  if (!records?.has(l.id)) return r("unknown", "Not looked up yet: records are checked for the top homes");
+  const rec = records.get(l.id);
+  if (!rec) return r("unknown", "No public property record found");
+  const f = rec.features ?? {};
+  const src = "(property record)";
+  const want = check.has ?? true;
+  const bool = (has: boolean | undefined, yes: string, no: string): Receipt =>
+    has == null ? r("unknown", `Property record doesn't say (${no.toLowerCase()} or not listed)`)
+      : r(has === want ? "met" : "missed", `${has ? yes : no} ${src}`);
+  switch (check.feature) {
+    case "garage": {
+      const yes = f.garageSpaces ? `${f.garageSpaces}-car ${f.garageType?.toLowerCase() ?? ""} garage`.replace(/\s+/g, " ") : `Garage${f.garageType ? `: ${f.garageType.toLowerCase()}` : ""}`;
+      return bool(f.garage ?? (f.garageSpaces != null ? f.garageSpaces > 0 : undefined), yes, "No garage");
     }
-    const score = totalWeight ? Math.round((100 * got) / totalWeight) : 100;
-    const unknowns = receipts.filter((r) => r.status === "unknown" && ledger.find((c) => c.id === r.criterionId)!.check.kind !== "other").length;
-    return { listing, receipts, misses, score, unknowns };
-  });
+    case "pool": return bool(f.pool, `Pool${f.poolType ? `: ${f.poolType.toLowerCase()}` : ""}`, "No pool");
+    case "fireplace": return bool(f.fireplace, `Fireplace${f.fireplaceType ? `: ${f.fireplaceType.toLowerCase()}` : ""}`, "No fireplace");
+    case "centralAir": {
+      if (f.cooling == null) return r("unknown", "Property record doesn't list cooling");
+      const central = f.cooling && /central/i.test(f.coolingType ?? "");
+      const ev = f.cooling ? `Cooling: ${f.coolingType ?? "type not stated"} ${src}` : `No cooling listed ${src}`;
+      if (f.cooling && !f.coolingType) return r("unknown", ev);
+      return r(central === want ? "met" : "missed", ev);
+    }
+    case "garageSpaces":
+    case "stories": {
+      const n = check.feature === "stories" ? f.floorCount : f.garageSpaces ?? (f.garage === false ? 0 : undefined);
+      if (n == null) return r("unknown", `Property record doesn't list ${check.feature === "stories" ? "stories" : "garage spaces"}`);
+      const ev = check.feature === "stories" ? `${n} ${n === 1 ? "story" : "stories"} ${src}` : `${n}-car garage ${src}`;
+      return r(compare(n, check.op ?? (check.feature === "stories" ? "<=" : ">="), check.value ?? 1) ? "met" : "missed", ev, n);
+    }
+  }
+}
+
+export function checkCriterion(l: Listing, c: Criterion, intent: "buy" | "rent", ctx: Context = {}): Receipt {
+  const check = c.check;
+  if (c.declined || check.kind === "other") return { criterionId: c.id, status: "unknown", evidence: c.note ?? "Not checked" };
+  if (check.kind === "field") return checkField(l, c, check, intent);
+  if (check.kind === "record") return checkRecord(l, c, check, ctx.records);
+  return ctx.computed?.get(c.id)?.get(l.id)
+    ?? { criterionId: c.id, status: "unknown", evidence: ctx.pending?.get(c.id) ?? c.note ?? "Not checked" };
+}
+
+export function evaluateOne(listing: Listing, ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated {
+  const active = ledger.filter(isActive);
+  const prefs = active.filter((c) => c.mode === "preference");
+  const totalWeight = prefs.reduce((s, c) => s + c.weight, 0);
+  const receipts = ledger.map((c) => checkCriterion(listing, c, intent, ctx));
+  const byId = new Map(receipts.map((r) => [r.criterionId, r]));
+  const misses = active.filter((c) => c.mode === "filter" && byId.get(c.id)?.status === "missed").map((c) => c.id);
+  let got = 0;
+  for (const c of prefs) {
+    const s = byId.get(c.id)!.status;
+    got += c.weight * (s === "met" ? 1 : s === "unknown" ? 0.4 : 0);
+  }
+  const score = totalWeight ? Math.round((100 * got) / totalWeight) : 100;
+  const unknowns = active.filter((c) => byId.get(c.id)?.status === "unknown").length;
+  return { listing, receipts, misses, score, unknowns };
+}
+
+export function evaluate(listings: Listing[], ledger: Criterion[], intent: "buy" | "rent", ctx: Context = {}): Evaluated[] {
+  return listings.map((l) => evaluateOne(l, ledger, intent, ctx));
 }
 
 /** Matches first by fit score, then fewer unknowns, then newest listing. */

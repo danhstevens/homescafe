@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { PLACE_CATEGORIES, PLACE_KEYS } from "../data/places.ts";
+import { screenCriterion } from "./fairhousing.ts";
 
 /** Listing fields a "listed"-tier criterion can test directly. */
 export const LISTED_FIELDS = [
@@ -17,6 +19,9 @@ export type ListedField = (typeof LISTED_FIELDS)[number];
 
 export const PROPERTY_TYPES = ["Single Family", "Condo", "Townhouse", "Manufactured", "Multi-Family", "Apartment", "Land"] as const;
 
+export const RECORD_FEATURES = ["garage", "garageSpaces", "pool", "fireplace", "centralAir", "stories"] as const;
+export type RecordFeature = (typeof RECORD_FEATURES)[number];
+
 const FieldCheck = z.object({
   kind: z.literal("field"),
   field: z.enum(LISTED_FIELDS),
@@ -24,14 +29,53 @@ const FieldCheck = z.object({
   value: z.union([z.number(), z.string().max(40), z.array(z.string().max(40)).max(10)]),
 });
 
-/** Placeholder for computed/judged criteria until their checks are implemented. */
+const RecordCheck = z.object({
+  kind: z.literal("record"),
+  feature: z.enum(RECORD_FEATURES),
+  has: z.boolean().optional().describe("garage/pool/fireplace/centralAir: true = must have (default), false = must not"),
+  op: z.enum([">=", "<="]).optional().describe("garageSpaces / stories only"),
+  value: z.number().min(0).max(10).optional().describe("garageSpaces / stories only, e.g. stories <= 1 for single-story"),
+});
+
+const CommuteCheck = z.object({
+  kind: z.literal("commute"),
+  to: z.string().min(2).max(120).describe("Destination to geocode, specific with city and state, e.g. 'Union Station, Denver, CO'"),
+  maxMinutes: z.number().min(1).max(180),
+  mode: z.enum(["drive", "bike", "walk", "transit"]).default("drive"),
+  rushHour: z.boolean().default(false).describe("true if the user mentioned rush hour / peak / morning commute"),
+});
+
+const NearCheck = z.object({
+  kind: z.literal("near"),
+  place: z.enum(PLACE_KEYS),
+  withinMiles: z.number().min(0.05).max(25),
+});
+
+const DistanceCheck = z.object({
+  kind: z.literal("distance"),
+  to: z.string().min(2).max(120).describe("A specific named place to geocode, with city and state"),
+  withinMiles: z.number().min(0.05).max(100),
+});
+
+const FloodCheck = z.object({
+  kind: z.literal("flood"),
+  avoid: z.enum(["high", "moderate"]).default("high").describe("high = outside FEMA high-risk zones (A/V); moderate = also outside 0.2% zones"),
+});
+
+const BusyRoadCheck = z.object({
+  kind: z.literal("busyRoad"),
+  minFeet: z.number().min(50).max(5000).default(500).describe("Minimum distance from highways and major roads"),
+});
+
+/** Judged criteria, or anything we can't check yet. Kept so the user sees we heard it. */
 const OtherCheck = z.object({
   kind: z.literal("other"),
   description: z.string().max(200).optional(),
 });
 
-export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, OtherCheck]);
+export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, RecordCheck, CommuteCheck, NearCheck, DistanceCheck, FloodCheck, BusyRoadCheck, OtherCheck]);
 export type CheckSpec = z.infer<typeof CheckSpec>;
+export type CheckOf<K extends CheckSpec["kind"]> = Extract<CheckSpec, { kind: K }>;
 
 export const CriterionInput = z.object({
   id: z.string().max(40).optional(),
@@ -41,7 +85,7 @@ export const CriterionInput = z.object({
     .describe("filter only if the user said must / at least / no more than / under; otherwise preference"),
   weight: z.number().min(1).max(5).optional().describe("Preferences only. 1-5, default 2"),
   check: CheckSpec,
-  proxy: z.string().max(160).optional(),
+  proxy: z.string().max(160).optional().describe("For judged criteria checked through a proxy, what the proxy is"),
 });
 export type CriterionInput = z.infer<typeof CriterionInput>;
 
@@ -49,8 +93,39 @@ export type Criterion = Omit<CriterionInput, "id" | "mode" | "weight"> & {
   id: string;
   mode: "filter" | "preference";
   weight: number;
-  /** Set when the server cannot check this criterion (yet); shown in the ledger. */
+  /** How the server checks it (source and method), shown in the ledger. */
+  method?: string;
+  /** Why it can't be checked, or a caveat; shown in the ledger. */
   note?: string;
+  /** Fair-housing decline: kept visible, never applied. */
+  declined?: boolean;
+};
+
+/** Criteria that affect matching and scoring. */
+export const isActive = (c: Criterion) => !c.declined && c.check.kind !== "other";
+
+export const RUSH_HOUR_FACTOR = 1.35;
+
+function methodFor(c: CheckSpec): { method?: string; note?: string } {
+  switch (c.kind) {
+    case "field": return { method: "From the listing" };
+    case "record": return { method: "Public property records (RentCast), looked up for the homes shown" };
+    case "commute":
+      if (c.mode === "transit") return { note: "Transit times aren't available yet, so this can't be checked" };
+      return {
+        method: `${c.mode === "drive" ? "Drive" : c.mode === "bike" ? "Bike" : "Walk"} time from OpenStreetMap routing (OSRM)` +
+          (c.mode === "drive" && c.rushHour ? `; free-flow × ${RUSH_HOUR_FACTOR} as a rush-hour estimate, not live traffic` : c.mode === "drive" ? ", free-flow (no traffic)" : ""),
+      };
+    case "near": return { method: `Nearest mapped ${PLACE_CATEGORIES[c.place].label}, straight-line (OpenStreetMap)` };
+    case "distance": return { method: `Straight-line distance to ${c.to} (geocoded with OpenStreetMap)` };
+    case "flood": return { method: "FEMA National Flood Hazard Layer" };
+    case "busyRoad": return { method: "Distance to highways and major roads (Census TIGER); a proxy, not a noise measurement" };
+    case "other": return {};
+  }
+}
+
+const TIER_BY_KIND: Partial<Record<CheckSpec["kind"], Criterion["tier"]>> = {
+  field: "listed", record: "listed", commute: "computed", near: "computed", distance: "computed", flood: "computed",
 };
 
 export function normalizeLedger(input: CriterionInput[]): Criterion[] {
@@ -60,11 +135,19 @@ export function normalizeLedger(input: CriterionInput[]): Criterion[] {
     while (seen.has(id)) id = `${id}-${i}`;
     seen.add(id);
     const crit: Criterion = { ...c, id, mode: c.mode ?? "preference", weight: c.weight ?? 2 };
-    if (c.check.kind === "field") crit.tier = "listed";
+
+    const declined = screenCriterion(c.label, c.check.kind === "other" ? c.check.description : undefined);
+    if (declined) {
+      return { ...crit, tier: "judged", mode: "preference", check: { kind: "other" }, declined: true, note: `${declined.reason}. ${declined.suggestion}` };
+    }
+
+    crit.tier = TIER_BY_KIND[c.check.kind] ?? (c.check.kind === "busyRoad" ? (c.tier === "judged" ? "judged" : "computed") : c.tier);
+    Object.assign(crit, methodFor(c.check));
+    if (c.check.kind === "busyRoad" && crit.tier === "judged") crit.proxy ??= "Distance from busy roads";
     if (c.check.kind === "other") {
       crit.note = c.tier === "judged"
         ? "Can't verify from data; shown so you know we heard it"
-        : "Not checked yet: this data source isn't connected";
+        : "No data source for this yet; shown so you know we heard it";
     }
     return crit;
   });
