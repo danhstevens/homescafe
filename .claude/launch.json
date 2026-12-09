@@ -6,6 +6,12 @@
       "runtimeExecutable": "bun",
       "runtimeArgs": ["--watch", "src/server.ts"],
       "port": 8787
+    },
+    {
+      "name": "homescafe-cache-only",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["CACHE_ONLY=1", "PORT=8788", "PUBLIC_URL=http://localhost:8788", "bun", "--watch", "src/server.ts"],
+      "port": 8788
     }
   ]
 }

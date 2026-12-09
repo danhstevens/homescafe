@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PLACE_CATEGORIES, PLACE_KEYS } from "../data/places.ts";
+import { termsText } from "./payment.ts";
 import { criterionText, screenCriterion, SECOND_OPINION_DECLINED, type Declined } from "./fairhousing.ts";
 
 /** Listing fields a "listed"-tier criterion can test directly. */
@@ -76,6 +77,14 @@ const DistanceCheck = z.object({
   withinMiles: z.number().min(0.05).max(100),
 });
 
+const PaymentCheck = z.object({
+  kind: z.literal("payment"),
+  maxMonthly: z.number().min(100).max(100_000).describe("The most the user wants to pay per month, in dollars"),
+  downPercent: z.number().min(0).max(100).optional().describe("Down payment, percent of the price. Only if the user said; otherwise 20 is assumed"),
+  ratePercent: z.number().min(0).max(25).optional().describe("Mortgage interest rate, percent. Only if the user said; otherwise the server assumes one and says so"),
+  termYears: z.number().int().min(5).max(40).optional().describe("Loan term. Only if the user said; otherwise 30"),
+});
+
 const FloodCheck = z.object({
   kind: z.literal("flood"),
   avoid: z.enum(["high", "moderate"]).default("high").describe("high = outside FEMA high-risk zones (A/V); moderate = also outside 0.2% zones"),
@@ -97,7 +106,7 @@ const OtherCheck = z.object({
   description: z.string().max(200).optional(),
 });
 
-export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, RecordCheck, CommuteCheck, NearCheck, DistanceCheck, FloodCheck, BusyRoadCheck, SchoolDistrictCheck, OtherCheck]);
+export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, RecordCheck, PaymentCheck, CommuteCheck, NearCheck, DistanceCheck, FloodCheck, BusyRoadCheck, SchoolDistrictCheck, OtherCheck]);
 export type CheckSpec = z.infer<typeof CheckSpec>;
 export type CheckOf<K extends CheckSpec["kind"]> = Extract<CheckSpec, { kind: K }>;
 
@@ -125,6 +134,9 @@ export type Criterion = Omit<CriterionInput, "id" | "mode" | "weight"> & {
   declined?: boolean;
 };
 
+/** Checks that read a home's public record, which costs a lookup per home and so runs only for the homes shown. */
+export const usesRecords = (c: CheckSpec) => c.kind === "record" || c.kind === "payment";
+
 /** Criteria that affect matching and scoring. */
 export const isActive = (c: Criterion) => !c.declined && c.check.kind !== "other";
 
@@ -143,10 +155,17 @@ export function nearMethod(c: CheckOf<"near">, counting?: string[]): string {
   return `Nearest mapped ${label} named "${c.name}"${counting?.length ? `, counting ${counting.join("; ")}` : ""}, straight-line (OpenStreetMap)`;
 }
 
+/** How a monthly payment is figured, and what it leaves out. */
+export function paymentMethod(c: CheckOf<"payment">): string {
+  const assumed = c.ratePercent == null ? " The rate is an assumption: give yours for a closer figure." : "";
+  return `Estimated monthly payment: principal and interest (${termsText(c)}), plus the HOA fee from the listing and the latest property tax bill from public records, looked up for the homes shown. Not included: homeowner's insurance and mortgage insurance. An estimate, not a loan quote.${assumed}`;
+}
+
 function methodFor(c: CheckSpec): { method?: string; note?: string } {
   switch (c.kind) {
     case "field": return { method: "From the listing" };
     case "record": return { method: "Public property records (RentCast), looked up for the homes shown" };
+    case "payment": return { method: paymentMethod(c) };
     case "commute":
       if (c.mode === "transit") return { note: "Transit times aren't available, so this can't be checked; a rail station nearby is the closest stand-in" };
       return { method: commuteMethod(c) };
@@ -160,7 +179,7 @@ function methodFor(c: CheckSpec): { method?: string; note?: string } {
 }
 
 const TIER_BY_KIND: Partial<Record<CheckSpec["kind"], Criterion["tier"]>> = {
-  field: "listed", record: "listed", commute: "computed", distance: "computed", flood: "computed", schoolDistrict: "computed",
+  field: "listed", record: "listed", payment: "computed", commute: "computed", distance: "computed", flood: "computed", schoolDistrict: "computed",
 };
 /** Measurements that can also stand in for something judged: busy roads for "quiet", a rail station for "good transit". */
 const STAND_INS = new Set<CheckSpec["kind"]>(["busyRoad", "near"]);

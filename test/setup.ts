@@ -11,6 +11,7 @@ process.env.PLACES_PATH = join(tmpdir(), "homescafe-test-no-places.sqlite");
 process.env.RENTCAST_API_KEY = "";
 process.env.TYPESAFE_API_KEY = "";
 process.env.CACHE_ONLY = "1";
+process.env.MORTGAGE_RATE_PERCENT = "6.5"; // receipts quote the assumed rate
 
 globalThis.fetch = (async (input: unknown) => {
   throw new Error(`Unexpected network call in a test: ${String(input)}`);

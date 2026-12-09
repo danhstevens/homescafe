@@ -1,5 +1,6 @@
 import type { Listing } from "../data/rentcast.ts";
 import { latestPropertyTax, type PropertyRecord } from "../data/records.ts";
+import { checkPayment } from "./payment.ts";
 import { isActive, isDescribed, type CheckOf, type Criterion, type ListedField, type RecordDescribed } from "./ledger.ts";
 
 export type Status = "met" | "missed" | "unknown";
@@ -9,6 +10,8 @@ export type Receipt = {
   evidence: string;
   /** The measured number behind the verdict (price, minutes, miles, feet), for near misses and relaxations. */
   value?: number;
+  /** The value is a floor, not the whole figure: a payment before property tax, say. More can only be added to it. */
+  atLeast?: true;
   /** Unknown only because we haven't looked yet (per-search lookup budget, or a check still running), not because data is missing. */
   unchecked?: true;
 };
@@ -201,6 +204,7 @@ export function checkCriterion(l: Listing, c: Criterion, intent: "buy" | "rent",
   if (c.declined || check.kind === "other") return { criterionId: c.id, status: "unknown", evidence: c.note ?? "Not checked" };
   if (check.kind === "field") return checkField(l, c, check, intent);
   if (check.kind === "record") return checkRecord(l, c, check, ctx.records);
+  if (check.kind === "payment") return checkPayment(l, c.id, check, intent, ctx.records);
   return ctx.computed?.get(c.id)?.get(l.id)
     ?? { criterionId: c.id, status: "unknown", evidence: ctx.pending?.get(c.id) ?? c.note ?? "Not checked", ...(ctx.pending?.has(c.id) ? { unchecked: true as const } : {}) };
 }

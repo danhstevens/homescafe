@@ -128,6 +128,7 @@ const STEPS: [what: string, check: CheckSpec, has: number, step: string, becomes
   ["a drive", { kind: "commute", to: "Work", maxMinutes: 30, mode: "drive", rushHour: false }, 36, "Up to 40 min drive", { maxMinutes: 40 }, "6 min over"],
   ["a bike ride", { kind: "commute", to: "Work", maxMinutes: 20, mode: "bike", rushHour: false }, 20.3, "Up to 30 min by bike", { maxMinutes: 30 }, "1 min over"],
   ["a walk", { kind: "commute", to: "Work", maxMinutes: 10, mode: "walk", rushHour: false }, 14, "Up to 20 min walk", { maxMinutes: 20 }, "4 min over"],
+  ["a monthly payment", { kind: "payment", maxMonthly: 4_500 }, 4_720, "Payment up to $5,000/mo", { maxMonthly: 5_000 }, "$220/mo over"],
   ["near a kind of place", { kind: "near", place: "grocery", withinMiles: 0.5 }, 0.8, "Grocery store within 1 mi", { withinMiles: 1 }, "0.3 mi farther"],
   ["near a chain", { kind: "near", place: "grocery", withinMiles: 1, name: "Trader Joe's" }, 1.4, "Trader Joe's within 2 mi", { withinMiles: 2 }, "0.4 mi farther"],
   ["near a named place", { kind: "distance", to: "Wash Park, Denver, CO", withinMiles: 2 }, 2.6, "Within 3 mi of Wash Park", { withinMiles: 3 }, "0.6 mi farther"],
@@ -173,4 +174,20 @@ test("a step that still wouldn't include a home isn't counted for it", () => {
   ]);
   // When the listings fetch was itself capped by the budget, more homes may exist than were counted.
   expect(relaxations([row("near", 800_000), row("far", 900_000)], [c!], "buy", new Set([c!.id])).find((r) => "mode" in r.change)!.atLeast).toBe(true);
+});
+
+test("a payment still missing its tax isn't counted toward a higher limit, and its near miss says 'at least'", () => {
+  const [c] = normalizeLedger([{ label: "Under $4,500 a month", tier: "computed", mode: "filter", check: { kind: "payment", maxMonthly: 4_500 } }]);
+  const row = (id: string, value: number, atLeast?: true) => ({ listing: { id, formattedAddress: id }, receipts: [{ criterionId: c!.id, status: "missed", evidence: "", value, atLeast }], misses: [c!.id], unverified: [], unchecked: [], score: 100, slack: 0, unknowns: 0 }) as Evaluated;
+  // Both read $4,700 today. One is the whole payment; the other is before property tax, which may take it past $5,000.
+  const rows = [row("whole", 4_700), row("before-tax", 4_700, true)];
+  expect(relaxations(rows, [c!], "buy", new Set()).map((r) => [r.label, r.adds])).toEqual([
+    ['Make "Under $4,500 a month" a nice-to-have', 2], ["Payment up to $5,000/mo", 1],
+  ]);
+  expect(gapText(c!, rows[0]!.receipts[0], "buy")).toBe("$200/mo over");
+  expect(gapText(c!, rows[1]!.receipts[0], "buy")).toBe("at least $200/mo over");
+  // The loosened criterion keeps the user's words.
+  expect(relabel(c!, { kind: "payment", maxMonthly: 5_000 }, "buy")).toBe("Under $5,000 a month");
+  const vague = normalizeLedger([{ label: "Affordable monthly payment", tier: "computed", mode: "filter", check: { kind: "payment", maxMonthly: 4_500 } }])[0]!;
+  expect(relabel(vague, { kind: "payment", maxMonthly: 5_000 }, "buy")).toBe("Affordable monthly payment (up to $5,000/mo)");
 });

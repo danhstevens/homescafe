@@ -114,3 +114,25 @@ test("without a price criterion, no estimates are bought", async () => {
   expect(r.offMarket).toHaveLength(1);
   expect(rentcast.paths().some((p) => p.startsWith("/avm/"))).toBe(false);
 });
+
+test("a monthly-payment must-have narrows the listings fetch by price and looks up tax only for homes it could still fit", async () => {
+  const z = nextZip();
+  config.recordBudget = 3;
+  // $2,000 a month at 20% down and the assumed 6.5% covers principal and interest up to about $395K.
+  const listed = [home(z, 1, { price: 300_000 }), home(z, 2, { price: 380_000 }), home(z, 3, { price: 390_000 }), home(z, 4, { price: 420_000 }), home(z, 5, { price: 470_000 })];
+  rentcast = stubRentcast((url) => (url.pathname === "/v1/listings/sale" ? page(listed, listed.length)
+    : Response.json({ id: decodeURIComponent(url.pathname.split("/").pop()!), propertyTaxes: { "2025": { year: 2025, total: 3_600 } } })));
+
+  const r = await search(z, [must("Under $2,000 a month", { kind: "payment", maxMonthly: 2_000 })]);
+
+  // The fetch stops 20% above the highest price whose principal and interest alone fit ($395,527).
+  expect(rentcast.paths()[0]).toBe(`/listings/sale?status=Active&limit=500&zipCode=${z}&price=*:474632&includeTotalCount=true&offset=0`);
+  // 4 and 5 are over on principal and interest alone: no lookup. 1, 2 and 3 get one each.
+  expect(recordIds().sort()).toEqual([1, 2, 3].map((n) => idOf(z, n)));
+  // With $300 a month of tax, only the $300K home stays under $2,000.
+  expect(r.results.map((h) => h.id)).toEqual([idOf(z, 1)]);
+  expect(r.results[0]!.receipts[0]).toMatchObject({ status: "met", evidence: "Est. $1,817/mo: $1,517 principal and interest + $300 property tax (2025 bill); no HOA fee listed (20% down, 6.5% assumed over 30 years)" });
+  expect(r.totals).toMatchObject({ inArea: 5, confirmed: 1, unchecked: 0, nearMisses: 4 });
+  expect(r.nearMisses.find((h) => h.id === idOf(z, 2))!.nearMiss!.gap).toBe("$221/mo over");
+  expect(r.nearMisses.find((h) => h.id === idOf(z, 5))!.nearMiss!.gap).toBe("at least $377/mo over");
+});

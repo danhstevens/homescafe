@@ -1,4 +1,4 @@
-import { isActive, type Criterion } from "./engine/ledger.ts";
+import { isActive, usesRecords, type Criterion } from "./engine/ledger.ts";
 import type { Receipt } from "./engine/evaluate.ts";
 import { priceContextText } from "./engine/pricing.ts";
 import { SCARCE_BELOW, type HomeCard, type SearchResult } from "./search.ts";
@@ -29,7 +29,7 @@ export function summarize(r: SearchResult): string {
 function headline(r: SearchResult): string {
   const t = r.totals;
   const unverified = t.matches - t.confirmed - t.unchecked;
-  const recordMust = r.ledger.filter((c) => isActive(c) && c.mode === "filter" && c.check.kind === "record").map((c) => c.label);
+  const recordMust = r.ledger.filter((c) => isActive(c) && c.mode === "filter" && usesRecords(c.check)).map((c) => (c.check.kind === "payment" ? `property tax for "${c.label}"` : c.label));
   return `${t.confirmed} of ${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} ${r.areaLabel} are CONFIRMED on every must-have (lead with this number).`
     + (t.unchecked ? ` ${t.unchecked} more haven't been checked yet${recordMust.length ? ` (${recordMust.join(", ")} come from public records, looked up one home at a time for the homes shown)` : ""}; they are not matches, so don't call them that.` : "")
     + (unverified ? ` ${unverified} more pass what's known but have a must-have we couldn't verify (unknown is not a pass; say so).` : "")

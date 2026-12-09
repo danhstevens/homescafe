@@ -19,6 +19,8 @@ export const config = {
   recordPages: Math.max(1, Number(process.env.RENTCAST_RECORD_PAGES ?? 2)),
   /** Max new value/rent estimates (1 request each) per search, for unlisted homes on screen. */
   estimateBudget: Number(process.env.RENTCAST_ESTIMATE_BUDGET ?? 10),
+  /** 30-year mortgage rate assumed for a monthly-payment criterion when the user gives none. Receipts say it's assumed. */
+  mortgageRatePercent: Number(process.env.MORTGAGE_RATE_PERCENT ?? 6.5),
   /** RentCast plan allowance per billing period; the meter warns as usage approaches it. */
   rentcastMonthlyCap: Number(process.env.RENTCAST_MONTHLY_CAP ?? 1000),
   /** TypeSafe API key for the fair-housing second opinion (src/data/jev.ts). Unset: the rules alone decide, as before. */

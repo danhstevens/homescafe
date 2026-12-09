@@ -9,7 +9,8 @@ import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
 import { bboxOf, center, type LatLng } from "./geo.ts";
-import { applySecondOpinion, CriterionInput, isActive, normalizeLedger, secondOpinionTexts, type Criterion } from "./engine/ledger.ts";
+import { applySecondOpinion, CriterionInput, isActive, normalizeLedger, secondOpinionTexts, usesRecords, type Criterion } from "./engine/ledger.ts";
+import { maxPriceFor } from "./engine/payment.ts";
 import { fairHousingSecondOpinion } from "./data/jev.ts";
 import { evaluate, evaluateOne, money, type Context, type Evaluated, type Receipt } from "./engine/evaluate.ts";
 import { BY_FIT, order, orderLabel, resolveOrder, SORTS, type Order, type Sort } from "./engine/order.ts";
@@ -38,13 +39,24 @@ export { UserError };
  * asked for; `want` adds a margin so one fetch also covers near misses and
  * relaxations. A cached fetch that covers `need` is reused as is.
  */
-function prefilterFor(ledger: Criterion[]): { need: Prefilter; want: Prefilter } {
+function prefilterFor(ledger: Criterion[], intent: Intent): { need: Prefilter; want: Prefilter } {
   const need: Prefilter = {};
   const want: Prefilter = {};
+  // Two limits on price (a budget and a monthly payment) fetch up to the lower one.
+  const capPrice = (value: number) => {
+    need.priceMax = Math.min(need.priceMax ?? Infinity, value);
+    want.priceMax = Math.min(want.priceMax ?? Infinity, Math.round(value * 1.2));
+  };
   for (const c of ledger) {
-    if (!isActive(c) || c.mode !== "filter" || c.check.kind !== "field" || typeof c.check.value !== "number") continue;
+    if (!isActive(c) || c.mode !== "filter") continue;
+    if (c.check.kind === "payment" && intent === "buy") {
+      // No home priced above this can make the payment, whatever its tax and HOA fee turn out to be.
+      const ceiling = maxPriceFor(c.check.maxMonthly, c.check);
+      if (ceiling != null) capPrice(ceiling);
+    }
+    if (c.check.kind !== "field" || typeof c.check.value !== "number") continue;
     const { field, op, value } = c.check;
-    if (field === "price" && op === "<=") { need.priceMax = value; want.priceMax = Math.round(value * 1.2); }
+    if (field === "price" && op === "<=") capPrice(value);
     if (field === "price" && op === ">=") { need.priceMin = value; want.priceMin = Math.round(value * 0.8); }
     if (field === "bedrooms" && op === ">=") { need.bedroomsMin = value; want.bedroomsMin = Math.max(0, value - 1); }
     // Property records come 500 at a time from areas with thousands of homes, so
@@ -64,7 +76,9 @@ function prefilterFor(ledger: Criterion[]): { need: Prefilter; want: Prefilter }
 function narrowedBy(ledger: Criterion[], pre: Prefilter): Set<string> {
   const out = new Set<string>();
   for (const c of ledger) {
-    if (!isActive(c) || c.mode !== "filter" || c.check.kind !== "field") continue;
+    if (!isActive(c) || c.mode !== "filter") continue;
+    if (c.check.kind === "payment" && pre.priceMax != null) out.add(c.id);
+    if (c.check.kind !== "field") continue;
     const f = c.check.field, op = c.check.op;
     if ((f === "price" && op === "<=" && pre.priceMax != null) || (f === "price" && op === ">=" && pre.priceMin != null) || (f === "bedrooms" && pre.bedroomsMin != null)) out.add(c.id);
   }
@@ -259,7 +273,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   const inPlace = <T extends { latitude?: number; longitude?: number }>(rows: T[]) =>
     where.keep ? rows.filter((r) => where.keep!({ lat: r.latitude!, lng: r.longitude! })) : rows;
   const by = resolveOrder(args.sort, args.sortCriterion, ledger);
-  const { need, want } = prefilterFor(ledger);
+  const { need, want } = prefilterFor(ledger, args.intent);
   const fetched = await getListings(args.intent, area, need, want);
   const { fetchedAt, truncated, totalAvailable, pre } = fetched;
   const listings = inPlace(fetched.listings);
@@ -300,18 +314,23 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   }
 
   const evaluated = evaluate(homes, ledger, args.intent, ctx);
-  if (ledger.some((c) => isActive(c) && c.check.kind === "record")) {
+  if (ledger.some((c) => isActive(c) && usesRecords(c.check))) {
     const records = ctx.records!;
     // A must-have from records (pool, single-story) knocks out most homes once checked, so keep
     // checking the next homes in line, up to twice the budget, until a screenful is confirmed.
-    const mustHave = ledger.some((c) => isActive(c) && c.check.kind === "record" && c.mode === "filter");
+    const mustHave = ledger.some((c) => isActive(c) && usesRecords(c.check) && c.mode === "filter");
     const enough = () => byBuilding(evaluated.filter((e) => !e.listing.offMarket && e.misses.length === 0 && e.unverified.length === 0)).length >= ENOUGH_CONFIRMED;
+    // A home is looked up only if a record would settle something for it: one already over a
+    // monthly payment on principal and interest alone has nothing left to learn from its tax bill.
+    const fromRecords = new Set(ledger.filter((c) => isActive(c) && usesRecords(c.check)).map((c) => c.id));
+    const at = new Map(evaluated.map((e, i) => [e.listing.id, i]));
+    const waiting = (l: Listing) => evaluated[at.get(l.id)!]!.receipts.some((r) => r.unchecked && fromRecords.has(r.criterionId));
     await lookupShown(evaluated, ledger, args.intent, ctx, by, "record", config.recordBudget * (mustHave ? 2 : 1),
-      (l) => !records.has(l.id), async (l) => { records.set(l.id, await getRecord(l.id)); },
+      (l) => !records.has(l.id) && waiting(l), async (l) => { records.set(l.id, await getRecord(l.id)); },
       mustHave ? { rounds: 4, perRound: config.recordBudget, enough } : undefined);
   }
   // Unlisted homes have no asking price; estimate it for the ones on screen when price matters.
-  if (offMarket.length && ledger.some((c) => isActive(c) && c.check.kind === "field" && (c.check.field === "price" || c.check.field === "pricePerSqft"))) {
+  if (offMarket.length && ledger.some((c) => isActive(c) && (c.check.kind === "payment" || (c.check.kind === "field" && (c.check.field === "price" || c.check.field === "pricePerSqft"))))) {
     await lookupShown(evaluated, ledger, args.intent, ctx, by, "estimate", config.estimateBudget,
       (l) => !!l.offMarket && l.estimate === undefined, async (l) => { l.estimate = (await getEstimate(l, args.intent)) ?? undefined; });
   }
@@ -413,7 +432,7 @@ export function buildResult(
   const near = nearMissRows(evaluated, ledger);
   const byId = new Map(ledger.map((c) => [c.id, c]));
   // Peers are every listing fetched; if the fetch was limited to a price range, they're homes in that range.
-  const band = [...narrowedBy].some((id) => { const c = byId.get(id); return c?.check.kind === "field" && c.check.field === "price"; });
+  const band = [...narrowedBy].some((id) => { const c = byId.get(id); return c?.check.kind === "payment" || (c?.check.kind === "field" && c.check.field === "price"); });
   const pc = priceContexts(evaluated.map((e) => e.listing), intent, band);
   const priced = (card: HomeCard): HomeCard => {
     const x = pc.get(card.id);

@@ -79,6 +79,10 @@ function stepFor(c: Criterion, intent: "buy" | "rent"): Step | null {
       const n = down(k.minFeet / 2, 50) || 50;
       return { check: { ...k, minFeet: n }, label: `At least ${n} ft from busy roads`, passes: (x) => x >= n };
     }
+    case "payment": {
+      const n = up(k.maxMonthly * 1.1, 100);
+      return { check: { ...k, maxMonthly: n }, label: `Payment up to $${n.toLocaleString()}/mo`, passes: (x) => x <= n };
+    }
     case "record": {
       if (k.feature === "garageSpaces" && (k.value ?? 1) > 1) return { check: { ...k, value: (k.value ?? 1) - 1 }, label: `${(k.value ?? 1) - 1}+ car garage`, passes: (x) => x >= (k.value ?? 1) - 1 };
       if (k.feature === "stories") return { check: { ...k, value: (k.value ?? 1) + 1 }, label: `Up to ${(k.value ?? 1) + 1} stories`, passes: (x) => x <= (k.value ?? 1) + 1 };
@@ -101,7 +105,8 @@ export function relaxations(rows: Evaluated[], ledger: Criterion[], intent: "buy
     const solo = rows.filter((e) => e.misses.length === 1 && e.misses[0] === c.id);
     if (!solo.length) continue;
     const step = stepFor(c, intent);
-    const stepAdds = step ? solo.filter((e) => { const v = receiptOf(e, c.id)?.value; return v != null && step.passes(v); }).length : 0;
+    // A floor (a payment before tax) under the looser limit proves nothing: only whole figures are counted.
+    const stepAdds = step ? solo.filter((e) => { const r = receiptOf(e, c.id); return r?.value != null && !r.atLeast && step.passes(r.value); }).length : 0;
     if (step && stepAdds > 0) out.push({ criterionId: c.id, label: step.label, adds: stepAdds, change: { check: step.check, label: relabel(c, step.check, intent) } });
     if (!step || stepAdds < solo.length) {
       out.push({ criterionId: c.id, label: `Make "${c.label}" a nice-to-have`, adds: solo.length, atLeast: narrowedBy.has(c.id) || undefined, change: { mode: "preference" } });
@@ -115,6 +120,7 @@ const numberOf = (k: CheckSpec): number | undefined =>
     : k.kind === "commute" ? k.maxMinutes
     : k.kind === "near" || k.kind === "distance" ? k.withinMiles
     : k.kind === "busyRoad" ? k.minFeet
+    : k.kind === "payment" ? k.maxMonthly
     : k.kind === "record" ? k.value : undefined;
 
 const isDigit = (ch: string | undefined) => ch != null && ch >= "0" && ch <= "9";
@@ -136,8 +142,8 @@ export function relabel(c: Criterion, next: CheckSpec, intent: "buy" | "rent"): 
     const replacement = isPrice && c.label[i - 1] === "$" ? nice.slice(1) : nice;
     return c.label.slice(0, i) + replacement + c.label.slice(i + f.length);
   }
-  const unit = next.kind === "commute" ? " min" : next.kind === "near" || next.kind === "distance" ? " mi" : next.kind === "busyRoad" ? " ft" : "";
-  return `${c.label} (${next.kind === "busyRoad" ? "at least" : "up to"} ${nice}${unit})`;
+  const unit = next.kind === "commute" ? " min" : next.kind === "near" || next.kind === "distance" ? " mi" : next.kind === "busyRoad" ? " ft" : next.kind === "payment" ? "/mo" : "";
+  return `${c.label} (${next.kind === "busyRoad" ? "at least" : "up to"} ${next.kind === "payment" ? "$" : ""}${nice}${unit})`;
 }
 
 /** How far a near miss is from passing, in words, or undefined when it isn't numeric. */
@@ -161,6 +167,7 @@ export function gapText(c: Criterion, r: Receipt | undefined, intent: "buy" | "r
     case "near":
     case "distance": return `${(v - k.withinMiles).toFixed(1)} mi farther`;
     case "busyRoad": return `${Math.round((k.minFeet - v) / 10) * 10} ft closer to a busy road`;
+    case "payment": return `${r?.atLeast ? "at least " : ""}$${Math.max(1, Math.round(v - k.maxMonthly)).toLocaleString()}/mo over`;
     case "record": return k.feature === "propertyTax" && k.value != null && v > k.value ? `$${Math.round(v - k.value).toLocaleString()}/yr over` : undefined;
     default: return undefined;
   }
@@ -173,7 +180,8 @@ export function gapRatio(c: Criterion, r: Receipt | undefined): number {
   const t = k.kind === "field" && typeof k.value === "number" ? k.value
     : k.kind === "commute" ? k.maxMinutes
     : k.kind === "near" || k.kind === "distance" ? k.withinMiles
-    : k.kind === "busyRoad" ? k.minFeet : undefined;
+    : k.kind === "busyRoad" ? k.minFeet
+    : k.kind === "payment" ? k.maxMonthly : undefined;
   if (v == null || t == null || t === 0) return 1;
   return Math.abs(v - t) / Math.abs(t);
 }

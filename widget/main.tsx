@@ -51,6 +51,15 @@ function PriceNote({ x, price, intent }: { x: PriceContext; price?: number; inte
   );
 }
 
+/** "Est. $4,310/mo payment", or "At least $3,900/mo" while property tax or an HOA fee is still to be added. */
+function PaymentNote({ home, ledger }: { home: HomeCard; ledger: Criterion[] }) {
+  const c = ledger.find((x) => !x.declined && x.check.kind === "payment");
+  const r = c && home.receipts.find((x) => x.criterionId === c.id);
+  if (r?.value == null) return null;
+  const amount = `$${Math.round(r.value).toLocaleString()}/mo`;
+  return <div class="price-ctx" title={r.evidence}>{r.atLeast ? `At least ${amount}, not the whole payment yet` : `Est. ${amount} payment`}</div>;
+}
+
 function UnitList({ units, intent, openLink }: { units: HomeCard[]; intent: "buy" | "rent"; openLink: (h: string) => void }) {
   const [all, setAll] = useState(false);
   const sorted = [...units].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
@@ -229,6 +238,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover, picke
           <div class="addr">{units ? home.building ?? home.address : home.address}{home.city ? `, ${home.city}` : ""}</div>
           <div class="facts">{facts || home.propertyType}</div>
           {!units && home.priceContext && <PriceNote x={home.priceContext} price={home.price} intent={intent} />}
+          {!units && <PaymentNote home={home} ledger={ledger} />}
         </header>
         {home.nearMiss && (
           <div class="miss-badge">Misses “{home.nearMiss.label}”{home.nearMiss.gap ? `: ${home.nearMiss.gap}` : ""}</div>
@@ -382,7 +392,8 @@ function Widget() {
   const all = data.query.market === "all";
   const kind = data.intent === "rent" ? "rentals" : "homes for sale";
   const off = data.source.offMarket;
-  const recordMust = data.ledger.filter((c) => !c.declined && c.mode === "filter" && c.check.kind === "record").map((c) => c.label);
+  const recordMust = data.ledger.filter((c) => !c.declined && c.mode === "filter" && (c.check.kind === "record" || c.check.kind === "payment"))
+    .map((c) => (c.check.kind === "payment" ? `Property tax for “${c.label}”` : c.label));
   return (
     <div class={`wrap${busy ? " busy" : ""}`}>
       <div class="top">
