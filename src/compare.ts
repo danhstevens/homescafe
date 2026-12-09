@@ -2,7 +2,7 @@ import { z } from "zod";
 import { withTimeout } from "./cache.ts";
 import { recallHome, type Seen } from "./details.ts";
 import type { Intent, Listing } from "./data/rentcast.ts";
-import { getRecord, type PropertyRecord } from "./data/records.ts";
+import { getRecord, latestPropertyTax, type PropertyRecord } from "./data/records.ts";
 import { recordToHome } from "./data/properties.ts";
 import { floodStatus, type FloodStatus } from "./data/flood.ts";
 import { nearestBusyRoad, type RoadDistance } from "./data/roads.ts";
@@ -188,6 +188,10 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
     textRow("Cooling", homes, (h) => h.record?.features?.cooling ? h.record.features.coolingType ?? "Yes" : h.record?.features?.cooling === false ? "None" : undefined),
     textRow("Heating", homes, (h) => h.record?.features?.heating ? h.record.features.heatingType ?? "Yes" : undefined),
     numRow("Stories", homes, (h) => h.record?.features?.floorCount, (v) => `${v}`),
+    textRow("Style", homes, (h) => h.record?.features?.architectureType),
+    textRow("Exterior", homes, (h) => h.record?.features?.exteriorType),
+    textRow("Roof", homes, (h) => h.record?.features?.roofType),
+    textRow("View", homes, (h) => h.record?.features?.viewType),
   ];
   if (homes.some((h) => h.record)) sections.push({ title: "Public record", rows: recRows });
 
@@ -210,8 +214,7 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
 }
 
 function latestTax(rec: PropertyRecord | null): number | undefined {
-  const t = rec?.propertyTaxes && Object.values(rec.propertyTaxes).sort((a, b) => b.year - a.year)[0];
-  return t?.total;
+  return latestPropertyTax(rec)?.total;
 }
 
 export async function compareHomes({ ids, intent }: CompareArgs): Promise<Comparison> {

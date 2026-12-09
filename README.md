@@ -36,7 +36,7 @@ The brief's key words are *any criteria*. Real home searches mix three kinds, an
 
 | Tier | Examples | How HomesCafe checks it |
 | --- | --- | --- |
-| **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story | Straight from the listing, or from public property records for features listings don't carry |
+| **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story, brick ranch, attached garage, mountain view, property tax under $4,000 | Straight from the listing, or from public property records for features listings don't carry |
 | **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap |
 | **Judged** | quiet street, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, labeled as a proxy) |
 
@@ -90,7 +90,7 @@ There's no crime data in the app. Crime statistics are a common demographic prox
 | Data | Source | Limits, and how HomesCafe handles them |
 | --- | --- | --- |
 | Listings (sale and long-term rental) | [RentCast](https://www.rentcast.io/api) API | No photos or descriptions. Up to 2,000 listings per area per search; when an area has more, the result says so. Listing history shows relists, not price cuts within one listing. |
-| Garage, pool, fireplace, central air, stories, last sale, taxes | RentCast public property records | One API request per home, so they're looked up only for homes about to be shown (up to 30 per search, cached 30 days). Owner names and mailing addresses are stripped before anything is stored. |
+| Garage (and whether it's attached), pool, fireplace, central air, stories, style, exterior, roof, view, heating and cooling type, foundation, yearly property tax, last sale | RentCast public property records | One API request per home, so they're looked up only for homes about to be shown (up to 30 per search, cached 30 days). Counties record different things: Denver records the exterior and garage type for most homes, the style for some, and a view for none. A feature the record doesn't describe is unknown, and the receipt says so; when it is described, the receipt quotes the county's words ("Exterior: Frame / Masonry"). There is no basement field, so a basement stays "can't verify". Owner names and mailing addresses are stripped before anything is stored. |
 | Homes not for sale, value and rent estimates | RentCast property records and AVM | Estimates are labeled as estimates and never presented as an asking price. |
 | Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **Transit isn't supported yet**: a transit commute shows as "can't check" rather than a guess. |
 | Flood zones | FEMA National Flood Hazard Layer | Areas outside FEMA's mapped panels are "unmapped", which is unknown, not safe. |
@@ -136,7 +136,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (117 tests; no network, no API keys, no real cache) |
+| `test/` | `bun test` suite (143 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -151,7 +151,7 @@ bun test
 
 ### Tests
 
-`bun test` runs 117 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+`bun test` runs 143 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
 
 - **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions.
 - **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.

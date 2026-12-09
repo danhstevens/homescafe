@@ -83,6 +83,10 @@ function stepFor(c: Criterion, intent: "buy" | "rent"): Step | null {
     case "record": {
       if (k.feature === "garageSpaces" && (k.value ?? 1) > 1) return { check: { ...k, value: (k.value ?? 1) - 1 }, label: `${(k.value ?? 1) - 1}+ car garage`, passes: (x) => x >= (k.value ?? 1) - 1 };
       if (k.feature === "stories") return { check: { ...k, value: (k.value ?? 1) + 1 }, label: `Up to ${(k.value ?? 1) + 1} stories`, passes: (x) => x <= (k.value ?? 1) + 1 };
+      if (k.feature === "propertyTax" && k.value != null && (k.op ?? "<=") === "<=") {
+        const n = up(k.value * 1.2, 500);
+        return { check: { ...k, value: n }, label: `Property tax up to $${n.toLocaleString()}/yr`, passes: (x) => x <= n };
+      }
       return null;
     }
     default:
@@ -158,6 +162,7 @@ export function gapText(c: Criterion, r: Receipt | undefined, intent: "buy" | "r
     case "near":
     case "distance": return `${(v - k.withinMiles).toFixed(1)} mi farther`;
     case "busyRoad": return `${Math.round((k.minFeet - v) / 10) * 10} ft closer to a busy road`;
+    case "record": return k.feature === "propertyTax" && k.value != null && v > k.value ? `$${Math.round(v - k.value).toLocaleString()}/yr over` : undefined;
     default: return undefined;
   }
 }

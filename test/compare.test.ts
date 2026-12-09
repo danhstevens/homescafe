@@ -68,3 +68,13 @@ test("ids that aren't from a search come back as an error, not an empty table", 
   expect(c.error).toContain("Couldn't find nope-1, nope-2");
   expect(c.homes).toEqual([]);
 });
+
+test("how the record describes each home is compared in the county's words; a row no record fills is left out", () => {
+  const c = buildComparison("buy", [
+    home("A", { record: { id: "A", features: { architectureType: "Ranch", exteriorType: "Brick" } } }),
+    home("B", { record: { id: "B", features: { architectureType: "Split Level" } } }),
+  ]);
+  expect(row(c, "Style")!.cells.map((x) => x.text)).toEqual(["Ranch", "Split Level"]);
+  expect(row(c, "Exterior")!.cells.map((x) => x.text)).toEqual(["Brick", "—"]);
+  expect(row(c, "View")).toBeUndefined();
+});

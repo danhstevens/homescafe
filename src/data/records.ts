@@ -54,6 +54,12 @@ export type PropertyRecord = {
   propertyTaxes?: Record<string, { year: number; total?: number }>;
 };
 
+/** The most recent year's property tax bill on the record. */
+export function latestPropertyTax(rec: PropertyRecord | null | undefined): { year: number; total: number } | undefined {
+  const bills = Object.values(rec?.propertyTaxes ?? {}).filter((t): t is { year: number; total: number } => t.total != null);
+  return bills.sort((a, b) => b.year - a.year)[0];
+}
+
 /** Returns null when RentCast has no record for this id (cached so we don't ask twice). */
 export async function getRecord(id: string): Promise<PropertyRecord | null> {
   return cached("record", id, 30 * DAY, async () => {

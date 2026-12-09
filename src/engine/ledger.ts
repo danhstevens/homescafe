@@ -19,7 +19,16 @@ export type ListedField = (typeof LISTED_FIELDS)[number];
 
 export const PROPERTY_TYPES = ["Single Family", "Condo", "Townhouse", "Manufactured", "Multi-Family", "Apartment", "Land"] as const;
 
-export const RECORD_FEATURES = ["garage", "garageSpaces", "pool", "fireplace", "centralAir", "stories"] as const;
+/**
+ * Features a public record describes in words (style "Ranch", view "Mountain"), checked
+ * against the values the user would accept. Counties differ in what they record, so a
+ * record that says nothing is unknown, not "none".
+ */
+export const RECORD_DESCRIBED = ["style", "exterior", "roof", "view", "heating", "cooling", "garageType", "poolType", "foundation"] as const;
+export type RecordDescribed = (typeof RECORD_DESCRIBED)[number];
+export const isDescribed = (f: string): f is RecordDescribed => (RECORD_DESCRIBED as readonly string[]).includes(f);
+
+export const RECORD_FEATURES = ["garage", "garageSpaces", "pool", "fireplace", "centralAir", "stories", "propertyTax", ...RECORD_DESCRIBED] as const;
 export type RecordFeature = (typeof RECORD_FEATURES)[number];
 
 const FieldCheck = z.object({
@@ -32,9 +41,14 @@ const FieldCheck = z.object({
 const RecordCheck = z.object({
   kind: z.literal("record"),
   feature: z.enum(RECORD_FEATURES),
-  has: z.boolean().optional().describe("garage/pool/fireplace/centralAir: true = must have (default), false = must not"),
-  op: z.enum([">=", "<="]).optional().describe("garageSpaces / stories only"),
-  value: z.number().min(0).max(10).optional().describe("garageSpaces / stories only, e.g. stories <= 1 for single-story"),
+  has: z.boolean().optional().describe("true = must have or be (default), false = must not"),
+  op: z.enum([">=", "<="]).optional().describe("garageSpaces / stories / propertyTax only"),
+  value: z.number().min(0).max(1_000_000).optional().describe("garageSpaces / stories (e.g. stories <= 1 for single-story) / propertyTax (dollars per year)"),
+  is: z.array(z.string().min(2).max(40)).min(1).max(12).optional()
+    .describe("style / exterior / roof / view / heating / cooling / garageType / poolType / foundation only: the recorded values that count, e.g. view is [\"Mountain\"]"),
+}).superRefine((c, ctx) => {
+  if (isDescribed(c.feature) && !c.is?.length) ctx.addIssue({ code: "custom", path: ["is"], message: `record feature "${c.feature}" needs "is": the recorded values that count, e.g. ["Brick"]` });
+  if (c.feature === "propertyTax" && c.value == null) ctx.addIssue({ code: "custom", path: ["value"], message: 'record feature "propertyTax" needs "value": dollars per year' });
 });
 
 const CommuteCheck = z.object({

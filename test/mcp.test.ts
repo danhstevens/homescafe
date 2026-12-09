@@ -169,6 +169,21 @@ test("follow-ups about homes from the search cost no requests", async () => {
   expect(rentcast.calls.length).toBe(before);
 });
 
+test("a criterion about how the record describes the home is checked in the record's own words", async () => {
+  const before = rentcast.calls.length;
+  const attached = { label: "Attached garage", tier: "listed", mode: "preference", check: { kind: "record", feature: "garageType", is: ["Attached", "Built-in"] } };
+  const r = await call<SearchResult>("search_homes", { ...SEARCH, criteria: [...SEARCH.criteria.slice(0, 2), attached] });
+  const evidence = (n: number) => { const x = r.data.results.find((h) => h.id === idOf(n))!.receipts.find((y) => y.criterionId === "attached-garage")!; return [x.status, x.evidence]; };
+  expect(evidence(101)).toEqual(["unknown", "Garage on the property record, type not stated"]);
+  expect(evidence(202)).toEqual(["missed", "No garage on the property record"]);
+  expect(evidence(505)).toEqual(["unknown", "No public property record found"]);
+  expect(rentcast.calls.length).toBe(before);
+
+  const vague = await call("search_homes", { ...SEARCH, criteria: [{ label: "Nice view", tier: "listed", check: { kind: "record", feature: "view" } }] });
+  expect(vague.isError).toBe(true);
+  expect(vague.text).toContain('record feature "view" needs "is"');
+});
+
 test("comparing a home nobody searched for says so instead of guessing", async () => {
   const r = await call<Comparison>("compare_homes", { ids: [idOf(101), "999-Nowhere-Rd,-Denver,-CO-80202"] });
   expect(r.isError).toBe(true);

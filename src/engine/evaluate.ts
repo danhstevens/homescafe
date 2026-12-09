@@ -1,6 +1,6 @@
 import type { Listing } from "../data/rentcast.ts";
-import type { PropertyRecord } from "../data/records.ts";
-import { isActive, type CheckOf, type Criterion, type ListedField } from "./ledger.ts";
+import { latestPropertyTax, type PropertyRecord } from "../data/records.ts";
+import { isActive, isDescribed, type CheckOf, type Criterion, type ListedField, type RecordDescribed } from "./ledger.ts";
 
 export type Status = "met" | "missed" | "unknown";
 export type Receipt = {
@@ -105,15 +105,68 @@ function checkOffMarket(l: Listing, c: Criterion, check: CheckOf<"field">, inten
   return r(compare(e.value, op, Number(check.value)) ? "met" : "missed", ev, e.value);
 }
 
+type Features = NonNullable<PropertyRecord["features"]>;
+
+/** Where each described feature lives on the record, and how receipts name it. */
+const DESCRIBED: Record<RecordDescribed, { value: (f: Features) => string | undefined; name: string; unlisted: string }> = {
+  style: { value: (f) => f.architectureType, name: "Style", unlisted: "an architectural style" },
+  exterior: { value: (f) => f.exteriorType, name: "Exterior", unlisted: "an exterior material" },
+  roof: { value: (f) => f.roofType, name: "Roof", unlisted: "a roof type" },
+  view: { value: (f) => f.viewType, name: "View", unlisted: "a view" },
+  heating: { value: (f) => f.heatingType, name: "Heating", unlisted: "a heating type" },
+  cooling: { value: (f) => f.coolingType, name: "Cooling", unlisted: "a cooling type" },
+  garageType: { value: (f) => f.garageType, name: "Garage", unlisted: "a garage type" },
+  poolType: { value: (f) => f.poolType, name: "Pool", unlisted: "a pool type" },
+  foundation: { value: (f) => f.foundationType, name: "Foundation", unlisted: "a foundation type" },
+};
+
+/** A described feature with no type on record: does the record at least say whether the thing exists? */
+function existsOnRecord(feature: RecordDescribed, f: Features): boolean | undefined {
+  switch (feature) {
+    // Records list a garage or pool when there is one, so a detailed record without it means none.
+    case "garageType": return f.garage ?? (f.garageSpaces != null ? f.garageSpaces > 0 : false);
+    case "poolType": return f.pool ?? false;
+    case "cooling": return f.cooling;
+    case "heating": return f.heating;
+    default: return undefined;
+  }
+}
+
+/** True when the recorded value ("Frame / Brick Veneer") contains one of the wanted values ("Brick") as whole words. */
+function recorded(value: string, wanted: string[]): boolean {
+  const text = value.toLowerCase();
+  return wanted.some((w) => {
+    const at = text.indexOf(w.trim().toLowerCase());
+    if (at < 0) return false;
+    const before = text[at - 1], after = text[at + w.trim().length];
+    return !/[a-z0-9]/.test(before ?? " ") && !/[a-z0-9]/.test(after ?? " ");
+  });
+}
+
 function checkRecord(l: Listing, c: Criterion, check: CheckOf<"record">, records?: Context["records"]): Receipt {
   const r = (status: Status, evidence: string, value?: number): Receipt => ({ criterionId: c.id, status, evidence, value });
   if (!records?.has(l.id)) return { ...r("unknown", "Not checked yet: public records are looked up for the homes shown"), unchecked: true };
   const rec = records.get(l.id);
   if (!rec) return r("unknown", "No public property record found");
+  const src = "(property record)";
+  if (check.feature === "propertyTax") {
+    const tax = latestPropertyTax(rec);
+    if (!tax || check.value == null) return r("unknown", "Property record doesn't list property taxes");
+    const total = Math.round(tax.total);
+    return r(compare(total, check.op ?? "<=", check.value) ? "met" : "missed", `$${total.toLocaleString()} property tax in ${tax.year} ${src}`, total);
+  }
   if (!rec.features && check.feature !== "stories") return r("unknown", "Property record has no feature details");
   const f = rec.features ?? {};
-  const src = "(property record)";
   const want = check.has ?? true;
+  if (isDescribed(check.feature)) {
+    const d = DESCRIBED[check.feature];
+    const value = d.value(f);
+    if (value) return r(recorded(value, check.is ?? []) === want ? "met" : "missed", `${d.name}: ${value} ${src}`);
+    const exists = existsOnRecord(check.feature, f);
+    const thing = d.name.toLowerCase();
+    if (exists === false) return r(want ? "missed" : "met", `No ${thing} on the property record`);
+    return r("unknown", exists ? `${d.name} on the property record, type not stated` : `Property record doesn't list ${d.unlisted}`);
+  }
   // Records list a pool, fireplace or garage when there is one and never say "none"
   // (no false values in 1,100+ records), so a detailed record without it means none on record.
   const bool = (has: boolean | undefined, yes: string, no: string): Receipt =>

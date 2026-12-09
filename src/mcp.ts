@@ -18,13 +18,16 @@ const SEARCH_DESCRIPTION = `Search active US listings (buy or rent) in an area a
 
 Build one criterion per thing the user asked for, using their words for "label". Pick the check:
 - field (tier listed): {kind:"field", field, op, value}. Fields: price (rent: monthly), bedrooms, bathrooms, squareFootage, lotSize (sqft), yearBuilt, hoaFee (monthly), daysOnMarket, pricePerSqft, propertyType (op "in", values: Single Family, Condo, Townhouse, Manufactured, Multi-Family, Apartment, Land).
-- record (tier listed, from public records): {kind:"record", feature: garage|pool|fireplace|centralAir, has?:true|false} or {kind:"record", feature: garageSpaces|stories, op:">="|"<=", value}. Single-story = stories <= 1.
+- record (tier listed, from public records), one of three shapes:
+  {kind:"record", feature: garage|pool|fireplace|centralAir, has?:true|false}
+  {kind:"record", feature: garageSpaces|stories|propertyTax, op:">="|"<=", value}. Single-story = stories <= 1; propertyTax is dollars per year ("taxes under $5,000" = op "<=", value 5000).
+  {kind:"record", feature: style|exterior|roof|view|heating|cooling|garageType|poolType|foundation, is:[recorded values that count], has?:false to rule them out}. Use the county's words: style Ranch, Rambler, Bungalow, Cape Cod, Colonial, Contemporary, Modern, Farm House, Split Level, Tudor, Victorian, Spanish, Mediterranean, Log Cabin, A-Frame; exterior Brick, Stone, Stucco, Wood, Log, Adobe, Vinyl; roof Metal, Tile, Slate, Shake, Asphalt; view Mountain, Lake, Ocean, Water, Waterfront, River, Creek, Golf Course, Park, City, Cul-de-sac, Corner; heating Forced Air, Radiant, Heat Pump, Baseboard, Gas, Electric; cooling Central, Evaporative; garageType Attached, Built-in, Detached, Carport; poolType In-Ground, Above-Ground, Community; foundation Slab, Crawl. "Brick ranch" = style is ["Ranch","Rambler"] plus exterior is ["Brick"]; "attached garage" = garageType is ["Attached","Built-in"]; "on a cul-de-sac" = view is ["Cul-de-sac"]. Counties record different things, so say these may come back unknown. Records have no basement field: use other.
 - commute (computed): {kind:"commute", to:"Union Station, Denver, CO", maxMinutes, mode: drive|bike|walk|transit, rushHour}. Make "to" specific (landmark or address + city + state).
 - near (computed): {kind:"near", place: trailhead|park|playground|dog_park|grocery|school|cafe|library|hospital|pharmacy|gym|rail_station|golf_course|place_of_worship|beach|university, withinMiles}. "Walkable" ≈ 0.5 mi, "near" ≈ 1 mi unless the user says otherwise.
 - distance (computed): {kind:"distance", to:"<specific place, city, state>", withinMiles} for a named place (work, family, a school).
 - flood (computed): {kind:"flood", avoid:"high"} for "not in a flood zone".
 - busyRoad: {kind:"busyRoad", minFeet:500} for quiet street / away from highways / low traffic. Keep tier "judged" for "quiet" (it's a proxy) and say so.
-- other: {kind:"other", description} for anything else (judged: light, views, vibe, good schools, safety). Still include it so the user sees it in the ledger.
+- other: {kind:"other", description} for anything else (judged: light, vibe, good schools, safety, a basement, an updated kitchen). Still include it so the user sees it in the ledger.
 mode: "filter" only for hard language (must, at least, no more than, under, max); otherwise "preference" with weight 1-5 for emphasis.
 sort: leave as "fit" unless the user asks for an order (cheapest first, newest, biggest, closest to work).`;
 
