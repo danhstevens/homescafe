@@ -79,6 +79,8 @@ This is enforced in two places:
 1. **The model's instructions** (the first lines of the server instructions, plus an onboarding skill) tell it to decline such criteria and offer lawful, objective ones instead: a specific place, parks, playgrounds, schools by name.
 2. **A server-side backstop.** If a demographic criterion arrives anyway, the server keeps it visible in the ledger as **Not used**, with the reason and a suggestion, and never applies it. Keeping it visible matters: silently dropping it would hide the decision from the user.
 
+The backstop asks whether a criterion is about who lives somewhere, not whether it contains a sensitive word. "Near a race track", "diverse restaurants nearby" and "near the Jewish Community Center" are places and things, and they go through to the search. "Jewish community", "gay-friendly area", "English-speaking neighbors" and "away from public housing" are about the neighbors, and they're declined. Both lists are tables in `test/fairhousing.test.ts`, about 90 phrasings each way, so a change that makes the screen blunter or leakier fails a test. It's still pattern matching and won't catch every phrasing; the model's instructions are the first line.
+
 There's no crime data in the app. Crime statistics are a common demographic proxy, and doing that responsibly needs further consideration.
 
 ## Data sources and their limits
@@ -132,7 +134,7 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (62 tests; no network, no real cache) |
+| `test/` | `bun test` suite (80 tests; no network, no real cache) |
 
 ### Running it locally
 
