@@ -6,9 +6,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Comparison } from "../src/compare.ts";
 import { cachePut, DAY } from "../src/cache.ts";
 import { config } from "../src/config.ts";
+import type { District } from "../src/data/districts.ts";
 import type { NamedArea } from "../src/data/geocode.ts";
 import type { HomeDetails } from "../src/details.ts";
 import { createServer, WIDGET_URI } from "../src/mcp.ts";
+import { bboxOf, tilesFor } from "../src/geo.ts";
 import type { SearchResult } from "../src/search.ts";
 import { page, stubRentcast } from "./rentcast-stub.ts";
 
@@ -39,6 +41,20 @@ const onTheHill = (n: number, dLat: number) => ({ ...listing(n, 3, 500_000 + n *
 const AROUND_HILL = [onTheHill(707, 0.001), onTheHill(808, -0.004), onTheHill(909, 0.0065)];
 /** Homes on record around it that aren't listed: one inside the boundary, one outside. */
 const RECORDED_AROUND_HILL = [onTheHill(111, 0.002), onTheHill(222, -0.0065)].map(({ price: _price, status: _status, ...r }) => r);
+
+/** School districts as the Census would map them: one over the north of Elm Hill, two splitting the ZIP's listings. */
+const rect = (minLat: number, maxLat: number, minLng = -105, maxLng = -104.97): [number, number][] =>
+  [[minLng, minLat], [maxLng, minLat], [maxLng, maxLat], [minLng, maxLat], [minLng, minLat]];
+const DISTRICTS: [District, [number, number][]][] = [
+  [{ geoid: "0899001", name: "Elm Valley School District 7", level: "unified", grades: "PK-12" }, rect(39.728, 39.74, -104.985, -104.975)],
+  [{ geoid: "0899002", name: "Elm Heights Public Schools", level: "unified", grades: "PK-12" }, rect(39.7535, 39.76)],
+  [{ geoid: "0899003", name: "Lowland School District 2", level: "unified", grades: "K-12" }, rect(39.745, 39.7535)],
+];
+function mapDistricts() {
+  cachePut("districts-state", "08", DISTRICTS.map(([d]) => d), DAY);
+  for (const [d, ring] of DISTRICTS) cachePut("district-shape", `unified:${d.geoid}`, { rings: [ring], bbox: bboxOf(ring.map(([lng, lat]) => ({ lat, lng })))! }, DAY);
+  for (const t of tilesFor({ minLat: 39.72, maxLat: 39.76, minLng: -105, maxLng: -104.97 }, 0.2)) cachePut("districts", t.key, DISTRICTS.map(([d]) => d), DAY);
+}
 
 const SEARCH = {
   area: { zipCode: "80202" },
@@ -220,7 +236,7 @@ test("arguments that don't fit the schema are rejected before anything is fetche
 test("a search with no area asks for one", async () => {
   const r = await call<SearchResult>("search_homes", { area: {}, criteria: [] });
   expect(r.isError).toBe(true);
-  expect(r.text).toBe("Give an area: city and state, a ZIP code, a neighborhood or named place, or a point with a radius.");
+  expect(r.text).toBe("Give an area: city and state, a ZIP code, a neighborhood or named place, a school district and state, or a point with a radius.");
   expect(r.data).toMatchObject({ view: "results", results: [], error: r.text });
 });
 
@@ -255,6 +271,54 @@ test("a neighborhood the map doesn't know is an error the model can act on, and 
   expect(r.isError).toBe(true);
   expect(r.text).toBe('Couldn\'t find "Elm Hil, Denver, CO" on the map. Check the name and include its city and state, or use a ZIP code.');
   expect(rentcast.calls.length).toBe(before);
+});
+
+test("a search of a school district returns the homes inside its Census boundary", async () => {
+  mapDistricts();
+  const before = rentcast.calls.length;
+  const r = await call<SearchResult>("search_homes", { area: { schoolDistrict: "Elm Valley", state: "CO" }, criteria: [] });
+  expect(r.isError).toBe(false);
+
+  // One circle that covers the boundary; the home south of the district line is fetched and left out.
+  expect(rentcast.paths().slice(before)).toEqual(["/listings/sale?status=Active&limit=500&latitude=39.734&longitude=-104.98&radius=0.5&includeTotalCount=true&offset=0"]);
+  expect(r.data.results.map((h) => h.id).sort()).toEqual([idOf(707), idOf(909)]);
+  expect(r.data.areaLabel).toBe("in Elm Valley School District 7, CO");
+  const note = "Homes inside the Census Bureau's boundary for Elm Valley School District 7 (grades PK-12). That is the district serving the address, not a particular school's attendance zone.";
+  expect(r.data.area).toEqual({ rings: [DISTRICTS[0]![1]], note });
+  expect(r.text).toStartWith("2 of 2 active for-sale listings in Elm Valley School District 7, CO are CONFIRMED on every must-have");
+  expect(r.text).toContain(`Search area: ${note}`);
+  expect(r.data.query.area).toEqual({ schoolDistrict: "Elm Valley", state: "CO" });
+});
+
+test("a district two districts share a name with is a question, and costs nothing", async () => {
+  mapDistricts();
+  const before = rentcast.calls.length;
+  const r = await call<SearchResult>("search_homes", { area: { schoolDistrict: "Elm", state: "CO" }, criteria: [] });
+  expect(r.isError).toBe(true);
+  expect(r.text).toStartWith('"Elm" matches 2 school districts in CO: Elm Valley School District 7; Elm Heights Public Schools. Ask which one');
+  expect(rentcast.calls.length).toBe(before);
+});
+
+test("a must-have school district is checked home by home, and details and comparisons name each home's district", async () => {
+  mapDistricts();
+  const r = await call<SearchResult>("search_homes", {
+    area: { zipCode: "80202" },
+    criteria: [{ label: "In the Elm Heights school district", tier: "computed", mode: "filter", check: { kind: "schoolDistrict", name: "Elm Heights" } }],
+  });
+  expect(r.isError).toBe(false);
+  expect(r.data.results.map((h) => h.id).sort()).toEqual([idOf(404), idOf(505), idOf(606)]);
+  expect(r.data.nearMisses.map((h) => h.id).sort()).toEqual([idOf(101), idOf(202), idOf(303)]);
+  expect(r.data.ledger[0]).toMatchObject({
+    tier: "computed", mode: "filter",
+    method: "Census Bureau school district boundaries, counting Elm Heights Public Schools; a district, not a school's attendance zone or a rating",
+  });
+  expect(r.data.results[0]!.receipts[0]).toMatchObject({ status: "met", evidence: "In Elm Heights Public Schools (Census Bureau boundaries)" });
+  expect(r.text).toContain('misses "In the Elm Heights school district": In Lowland School District 2 (Census Bureau boundaries)');
+
+  const details = await call<HomeDetails>("get_home_details", { id: idOf(404) });
+  expect(details.text).toContain("- School district: Elm Heights Public Schools (Census Bureau boundary; the district serving the address, not a school's attendance zone)");
+  const compared = await call<Comparison>("compare_homes", { ids: [idOf(404), idOf(101)] });
+  expect(compared.text).toContain("- School district: A Elm Heights Public Schools | B Lowland School District 2");
 });
 
 test("when the listings provider fails, the search says so; it doesn't come back empty", async () => {

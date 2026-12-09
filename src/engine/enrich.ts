@@ -5,12 +5,13 @@ import { travelMinutes } from "../data/routing.ts";
 import { floodStatus } from "../data/flood.ts";
 import { nearestBusyRoad } from "../data/roads.ts";
 import { nearestPlaces, PLACE_CATEGORIES } from "../data/places.ts";
+import { describeDistricts, districtsAt, matchDistricts, type District } from "../data/districts.ts";
 import { fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
 import { isActive, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
 import type { ComputedReceipts, Receipt } from "./evaluate.ts";
 
 /**
- * Runs the computed-tier checks (commute, places, distance, flood, busy roads) for
+ * Runs the computed-tier checks (commute, places, distance, flood, busy roads, school district) for
  * a set of listings. Each check pulls area data in bulk and tests homes locally.
  * Checks share a time budget; one that runs over keeps going in the background
  * (filling the cache) and its homes read "still loading" instead of a guess.
@@ -24,9 +25,9 @@ export type Enrichment = {
   anchors: Map<string, Place>;
 };
 
-const COMPUTED_KINDS = new Set(["commute", "near", "distance", "flood", "busyRoad"]);
+const COMPUTED_KINDS = new Set(["commute", "near", "distance", "flood", "busyRoad", "schoolDistrict"]);
 const SOURCE: Record<string, string> = {
-  commute: "routing", near: "OpenStreetMap places", distance: "the map", flood: "FEMA flood maps", busyRoad: "Census road data",
+  commute: "routing", near: "OpenStreetMap places", distance: "the map", flood: "FEMA flood maps", busyRoad: "Census road data", schoolDistrict: "Census school district boundaries",
 };
 
 /** Search radius for a "near" check: wide enough to price a 2x relaxation. */
@@ -141,6 +142,22 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
         if (!hit) return put(l, "met", `No highway or major road within ${Math.round(check.minFeet).toLocaleString()} ft (Census TIGER)`);
         const ft = hit.meters / M_PER_FOOT;
         put(l, "missed", `${Math.round(ft / 10) * 10} ft from ${hit.name || `a ${hit.kind}`} (Census TIGER)`, ft);
+      });
+      break;
+    }
+    case "schoolDistrict": {
+      const res = await districtsAt(listings.map(pt));
+      const here = new Map<string, District>();
+      for (const d of res.flat()) here.set(`${d.level}:${d.geoid}`, d);
+      const wanted = new Set(matchDistricts(check.name, [...here.values()]).map((d) => `${d.level}:${d.geoid}`));
+      const names = (keys: Iterable<string>) => [...keys].map((k) => here.get(k)!.name).sort().join("; ");
+      // Say which district the name was read as, or that none here has it, so a wrong name can be corrected.
+      if (wanted.size) out.methods.set(c.id, `Census Bureau school district boundaries, counting ${names(wanted)}; a district, not a school's attendance zone or a rating`);
+      else if (here.size) out.methods.set(c.id, `Census Bureau school district boundaries. No district named "${check.name}" covers these homes; the districts here are ${names(here.keys())}`);
+      listings.forEach((l, i) => {
+        const ds = res[i]!;
+        if (!ds.length) return put(l, "unknown", "No school district boundary is mapped at this spot (Census Bureau)");
+        put(l, ds.some((d) => wanted.has(`${d.level}:${d.geoid}`)) ? "met" : "missed", `In ${describeDistricts(ds)} (Census Bureau boundaries)`);
       });
       break;
     }

@@ -24,6 +24,7 @@ Works on a free ChatGPT account. Adding a custom server is web-only, at [chatgpt
    - *2-bed rentals in Austin under $2,500, a 20-minute bike ride from UT, walkable to a grocery store*
    - *Single-story homes with a pool near a park in Phoenix 85018, including ones that aren't for sale*
    - *Condos in Capitol Hill, Denver with 2+ beds, close to light rail*
+   - *3+ bed homes under $700K in the Cherry Creek school district in Colorado*
 
 Editing criteria, applying a relaxation or comparing homes in the widget doesn't need another message. If a later chat message should search again, @-mention HomesCafe again.
 
@@ -38,7 +39,7 @@ The brief's key words are *any criteria*. Real home searches mix three kinds, an
 | Tier | Examples | How HomesCafe checks it |
 | --- | --- | --- |
 | **Listed** | 3+ beds, under $750K, built after 1990, HOA under $200, garage, pool, single-story, brick ranch, attached garage, mountain view, property tax under $4,000 | Straight from the listing, or from public property records for features listings don't carry |
-| **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap |
+| **Computed** | 30 min to downtown at rush hour, not in a flood zone, half a mile to a park, near a trailhead, in the Cherry Creek school district | Computed for each home from other data: routing, FEMA flood maps, OpenStreetMap, Census Bureau boundaries |
 | **Judged** | quiet street, good transit, walkable, good light, nice vibe | Can't be verified from data. HomesCafe says which proxy it used, if any ("quiet street" becomes distance from highways and major roads, "good transit" a rail station within half a mile, each labeled as a proxy) |
 
 Three rules follow from that:
@@ -68,9 +69,10 @@ Real buyers trade off, so HomesCafe shows two things a filter UI can't:
 ## Beyond the basic search
 
 - **Neighborhoods and named places.** People search "in Capitol Hill" or "near Sloan's Lake", not "in Denver". A neighborhood is searched by the boundary OpenStreetMap maps for it: HomesCafe fetches the circle that covers it and keeps only the homes inside. A park, lake or campus is searched by distance from its outline (a mile unless you say otherwise), so "within half a mile of Sloan's Lake" is measured from the shore, not from the middle of the water. Where OpenStreetMap has only a point for a neighborhood (LoDo, Wicker Park), the search is a circle around it and the result says so rather than implying exact edges. The map draws the area either way.
+- **School districts.** "In the Cherry Creek school district" is checked against the Census Bureau's district boundaries. Name a district on its own and the search covers its boundary, drawn on the map; name it along with a city or ZIP and it becomes a criterion, with a receipt saying which district each home is in. Where a state splits elementary and high school districts, a home is in one of each and either counts. A name that matches several districts gets a question back instead of a guess. This is the district serving the address: it isn't a school's attendance zone, and HomesCafe doesn't rate districts or schools.
 - **Two commutes.** Households rarely have one anchor. "Under 30 min for me to Union Station and under 40 for my partner to Anschutz" is two commute criteria, each checked and shown on the map.
 - **Price context.** For listed homes: asking $/sqft against the median of similar listings (same ZIP and type first, widening only if there aren't enough), days on market against typical, and an earlier listing at a different price. Clearly labeled as a comparison with similar listings, not an appraisal. Outliers that look like bad data are flagged and kept out of "best value" answers.
-- **Compare.** Tick 2–4 homes, or ask "compare the first two". You get a side-by-side table: basics, price context, each of your criteria with the same receipts, public-record features, and surroundings (flood zone, nearest major road, grocery, park, school, rail station), with the best value in each row marked and an "only differences" switch.
+- **Compare.** Tick 2–4 homes, or ask "compare the first two". You get a side-by-side table: basics, price context, each of your criteria with the same receipts, public-record features, and surroundings (flood zone, nearest major road, school district, grocery, park, school, rail station), with the best value in each row marked and an "only differences" switch.
 - **Homes that aren't for sale.** Results don't have to be for sale. With "include homes that aren't for sale", HomesCafe also searches public property records, so you see every home that fits, with the ones you can buy or rent today marked. Those homes have no asking price; any price shown is labeled as an estimate.
 - **Follow-ups in chat.** Every tool result is also useful as text, so ChatGPT can answer "which of these is closest to work?" from the results without searching again. "Tell me more about this one" fetches one home's full details.
 
@@ -97,6 +99,7 @@ There's no crime data in the app. Crime statistics are a common demographic prox
 | Drive, bike and walk times | OpenStreetMap routing (public OSRM servers) | Free-flow, no live traffic. "Rush hour" is free-flow × 1.35 and labeled as an estimate. **There are no transit times**: a transit commute shows as "can't check" rather than a guess, its receipt names the nearest rail station, and "a rail station within half a mile" is offered as a labeled stand-in (rail only; bus stops aren't covered). |
 | Flood zones | FEMA National Flood Hazard Layer | Areas outside FEMA's mapped panels are "unmapped", which is unknown, not safe. |
 | Parks, trailheads, grocery, schools, rail stations and 11 other place types | OpenStreetMap: a national extract (1.07M places, with outlines for 424K parks, campuses and other areas) | Straight-line distance. Coverage depends on what volunteers have mapped. Schools come without ratings or attendance zones. |
+| School districts | US Census Bureau TIGERweb: unified, elementary and secondary district boundaries | The district serving an address, not which school a child would attend, and no ratings. An address inside no mapped district is unknown. District names are the official ones (Denver Public Schools is "Denver County School District 1"), so a name is matched on its distinguishing words and the result says which district it was read as. |
 | Busy roads (the "quiet street" proxy) | US Census TIGER primary and secondary roads | Distance from highways and major roads; a proxy, never presented as a noise measurement. |
 | Geocoding destinations, and neighborhoods or landmarks named as the search area | OpenStreetMap Nominatim | A destination that can't be found makes its criterion unknown instead of guessed. A search area that can't be found is an error that says what to try, never a search of somewhere else. Neighborhood boundaries are what volunteers have mapped: some cities have them, some have only a point, and the result says which was used. |
 | Photos | Google Street View (when the free metadata check finds imagery) and Esri satellite | See below. |
@@ -132,14 +135,14 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | --- | --- |
 | `src/mcp.ts` | Tool definitions and the model instructions |
 | `src/search.ts` | Search pipeline: fetch, check, enrich, look up records, rank, near misses, relaxations |
-| `src/area.ts` | The search area: city, ZIP, point and radius, or a named place resolved to its boundary |
+| `src/area.ts` | The search area: city, ZIP, point and radius, or a named place or school district resolved to its boundary |
 | `src/engine/` | Criteria ledger, evaluation and receipts, computed checks, ordering, relaxations, price context, fair-housing screen |
 | `src/data/` | One module per data source, each cached and failing to "unknown" |
 | `src/compare.ts`, `src/details.ts` | Compare and home-details tools |
 | `widget/` | The ChatGPT widget |
 | `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
 | `plugin/` | Plugin manifest, icon and onboarding skill |
-| `test/` | `bun test` suite (174 tests; no network, no API keys, no real cache) |
+| `test/` | `bun test` suite (214 tests; no network, no API keys, no real cache) |
 
 ### Running it locally
 
@@ -154,18 +157,19 @@ bun test
 
 ### Tests
 
-`bun test` runs 174 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
+`bun test` runs 214 tests in under a second, with no API keys and no network; GitHub Actions runs them and the typecheck on every push.
 
 - **The engine** (evaluation, ranking, relaxations, narrowing, price context, the fair-housing screen) is tested through its pure functions.
 - **The server end to end:** `test/mcp.test.ts` connects the official MCP client to the real server over an in-memory transport, with only RentCast stubbed. It covers what ChatGPT sees: the instructions, the three tools, the widget resource, a full search, details, compare, and what comes back when arguments are wrong or the listings provider is down.
 - **The search area:** `test/area.test.ts` covers how a named place becomes an area (boundary, distance from an outline, or a labeled circle), what happens when the geocoder doesn't know it or is down, and the one request a new place costs.
+- **School districts:** `test/districts.test.ts` covers matching the name a user says to official district names, the receipts for homes inside, outside and in no mapped district, a district as the search area, and what happens when the name is ambiguous or the Census service is down.
 - **What costs money:** `test/listings.test.ts` pins down when a refined search reuses listings already fetched and how many pages a new area costs, and the end-to-end test asserts the exact RentCast requests a search makes.
 
 ## What I'd build next
 
 - **Transit and real traffic.** GTFS-based transit times (OpenTripPlanner) and a traffic-aware router for rush hour, replacing the free-flow estimate.
 - **Licensed listing data.** MLS photos and descriptions, which would also make judged criteria like "good light" partly checkable.
-- **Schools.** Attendance zones and ratings, so "in a good school district" becomes a computed criterion rather than a judged one.
+- **Schools.** School attendance zones and ratings. District boundaries are checked today; which school a home is zoned for, and how good it is, are not, so "good schools" is still a judged criterion.
 - **Saved searches and "what changed".** New listings and price drops since you last looked, which is when a search turns into a habit.
 - **Real noise data.** The Bureau of Transportation Statistics' national transportation noise map would replace the busy-road proxy.
 - **Self-hosted routing and geocoding.** The public OSRM and Nominatim servers have no uptime guarantee.

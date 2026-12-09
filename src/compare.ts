@@ -6,6 +6,7 @@ import { getRecord, latestPropertyTax, type PropertyRecord } from "./data/record
 import { recordToHome } from "./data/properties.ts";
 import { floodStatus, type FloodStatus } from "./data/flood.ts";
 import { nearestBusyRoad, type RoadDistance } from "./data/roads.ts";
+import { describeDistricts, districtsAt, type District } from "./data/districts.ts";
 import { nearestPlaces, PLACE_CATEGORIES, type NearestPlace, type PlaceCategory } from "./data/places.ts";
 import { photoUrls } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
@@ -44,7 +45,7 @@ export type Comparison = {
 };
 
 export type Home = { id: string; listing?: Listing; seen?: Seen; record: PropertyRecord | null; around: Around };
-type Around = { flood?: FloodStatus; road?: RoadDistance; places: Map<PlaceCategory, NearestPlace> };
+type Around = { flood?: FloodStatus; road?: RoadDistance; districts?: District[]; places: Map<PlaceCategory, NearestPlace> };
 
 const NEARBY: PlaceCategory[] = ["grocery", "park", "school", "rail_station"];
 const NO_ROAD = 1e9;
@@ -58,11 +59,13 @@ async function lookAround(l: Listing | undefined): Promise<Around> {
   if (l?.latitude == null || l.longitude == null) return out;
   const p = [{ lat: l.latitude, lng: l.longitude }];
   // Bounded: whatever isn't ready in time is left out, not guessed.
-  const [places, flood, road] = await Promise.all([
+  const [places, flood, road, districts] = await Promise.all([
     withTimeout(Promise.all(NEARBY.map((c) => nearestPlaces(p, c, 2 * M_PER_MILE).then((r) => [c, r[0] ?? null] as const))), 8000, "places").catch(() => null),
     withTimeout(floodStatus(p), 8000, "flood").then((r) => r[0]).catch(() => undefined),
     withTimeout(nearestBusyRoad(p, 1600), 8000, "roads").then((r) => r[0]).catch(() => undefined),
+    withTimeout(districtsAt(p), 8000, "school districts").then((r) => r[0]).catch(() => undefined),
   ]);
+  out.districts = districts;
   if (places) for (const [c, r] of places) out.places.set(c, r);
   out.flood = flood;
   out.road = road;
@@ -204,6 +207,7 @@ export function buildComparison(intent: Intent, homes: Home[], notes: string[] =
     // No major road within a mile is the quietest case, so it sorts as farthest.
     numRow("Major road", homes, (h) => (h.around.road === null ? NO_ROAD : h.around.road?.meters),
       (v, h) => (v === NO_ROAD ? "None within a mile" : `${dist(v)} (${h.around.road!.name || h.around.road!.kind})`), -1),
+    textRow("School district", homes, (h) => (h.around.districts?.length ? describeDistricts(h.around.districts) : undefined)),
     ...NEARBY.map((c) => numRow(`Nearest ${PLACE_CATEGORIES[c].label}`, homes, (h) => h.around.places.get(c)?.meters, (v, h) => `${dist(v)}, ${h.around.places.get(c)!.name}`, 1)),
   ];
   sections.push({ title: "Surroundings", rows: aroundRows });

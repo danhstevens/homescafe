@@ -161,3 +161,16 @@ export function simplifyRing(ring: [number, number][], tolerance: number): [numb
   }
   return ring.filter((_, i) => keep[i]);
 }
+
+/**
+ * Thins outline rings until they total at most `max` vertices, for drawing and for sending
+ * to the widget. Coordinates are rounded to 5 decimals (about a meter).
+ */
+export function thinRings(raw: [number, number][][], max: number): [number, number][][] {
+  let rings = raw;
+  for (const meters of [15, 40, 120, 400]) {
+    if (rings.reduce((n, r) => n + r.length, 0) <= max) break;
+    rings = raw.map((r) => simplifyRing(r, meters));
+  }
+  return rings.filter((r) => r.length >= 4).map((r) => r.map(([lng, lat]) => [Number(lng.toFixed(5)), Number(lat.toFixed(5))] as [number, number]));
+}

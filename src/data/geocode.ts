@@ -1,5 +1,5 @@
 import { cached, DAY } from "../cache.ts";
-import { simplifyRing, type LatLng } from "../geo.ts";
+import { thinRings, type LatLng } from "../geo.ts";
 import { fetchJson, throttle } from "./http.ts";
 
 export type Place = LatLng & { label: string };
@@ -92,12 +92,7 @@ export function toNamedArea(h: AreaHit): NamedArea {
 function outline(g: AreaHit["geojson"]): Rings | undefined {
   const raw = g?.type === "Polygon" ? (g.coordinates as Rings) : g?.type === "MultiPolygon" ? (g.coordinates as Rings[]).flat() : undefined;
   if (!raw?.length) return undefined;
-  let rings = raw;
-  for (const meters of [15, 40, 120, 400]) {
-    if (rings.reduce((n, r) => n + r.length, 0) <= MAX_VERTICES) break;
-    rings = raw.map((r) => simplifyRing(r, meters));
-  }
-  return rings.filter((r) => r.length >= 4).map((r) => r.map(([lng, lat]) => [Number(lng.toFixed(5)), Number(lat.toFixed(5))] as [number, number]));
+  return thinRings(raw, MAX_VERTICES);
 }
 
 /**

@@ -145,7 +145,7 @@ for (const [name, input, want] of PLAIN) {
 }
 
 test("no area at all asks for one", () => {
-  expect(resolveArea({})).rejects.toThrow("Give an area: city and state, a ZIP code, a neighborhood or named place, or a point with a radius.");
+  expect(resolveArea({})).rejects.toThrow("Give an area: city and state, a ZIP code, a neighborhood or named place, a school district and state, or a point with a radius.");
   expect(resolveArea({ city: "Denver" })).rejects.toBeInstanceOf(UserError);
 });
 

@@ -81,13 +81,18 @@ const BusyRoadCheck = z.object({
   minFeet: z.number().min(50).max(5000).default(500).describe("Minimum distance from highways and major roads"),
 });
 
+const SchoolDistrictCheck = z.object({
+  kind: z.literal("schoolDistrict"),
+  name: z.string().min(2).max(120).describe("The district the user named, spelled out: 'Cherry Creek', 'Austin Independent', 'Los Angeles Unified' (not AISD or LAUSD)"),
+});
+
 /** Judged criteria, or anything we can't check yet. Kept so the user sees we heard it. */
 const OtherCheck = z.object({
   kind: z.literal("other"),
   description: z.string().max(200).optional(),
 });
 
-export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, RecordCheck, CommuteCheck, NearCheck, DistanceCheck, FloodCheck, BusyRoadCheck, OtherCheck]);
+export const CheckSpec = z.discriminatedUnion("kind", [FieldCheck, RecordCheck, CommuteCheck, NearCheck, DistanceCheck, FloodCheck, BusyRoadCheck, SchoolDistrictCheck, OtherCheck]);
 export type CheckSpec = z.infer<typeof CheckSpec>;
 export type CheckOf<K extends CheckSpec["kind"]> = Extract<CheckSpec, { kind: K }>;
 
@@ -134,12 +139,13 @@ function methodFor(c: CheckSpec): { method?: string; note?: string } {
     case "distance": return { method: `Straight-line distance to ${c.to} (geocoded with OpenStreetMap)` };
     case "flood": return { method: "FEMA National Flood Hazard Layer" };
     case "busyRoad": return { method: "Distance to highways and major roads (Census TIGER); a proxy, not a noise measurement" };
+    case "schoolDistrict": return { method: "Census Bureau school district boundaries: which district serves the address, not a school's attendance zone or a rating" };
     case "other": return {};
   }
 }
 
 const TIER_BY_KIND: Partial<Record<CheckSpec["kind"], Criterion["tier"]>> = {
-  field: "listed", record: "listed", commute: "computed", distance: "computed", flood: "computed",
+  field: "listed", record: "listed", commute: "computed", distance: "computed", flood: "computed", schoolDistrict: "computed",
 };
 /** Measurements that can also stand in for something judged: busy roads for "quiet", a rail station for "good transit". */
 const STAND_INS = new Set<CheckSpec["kind"]>(["busyRoad", "near"]);

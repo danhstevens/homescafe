@@ -5,6 +5,7 @@ import { getRecord, type PropertyRecord } from "./data/records.ts";
 import { recordToHome } from "./data/properties.ts";
 import { floodStatus } from "./data/flood.ts";
 import { nearestBusyRoad } from "./data/roads.ts";
+import { describeDistricts, districtsAt } from "./data/districts.ts";
 import { nearestPlaces, PLACE_CATEGORIES, type PlaceCategory } from "./data/places.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
@@ -132,11 +133,13 @@ export async function homeDetails({ id, intent }: DetailsArgs): Promise<HomeDeta
   if (home.latitude != null && home.longitude != null) {
     const p = [{ lat: home.latitude, lng: home.longitude }];
     // Each lookup is bounded; whatever isn't ready in time is left out, not guessed.
-    const [places, flood, road] = await Promise.all([
+    const [places, flood, road, districts] = await Promise.all([
       withTimeout(Promise.all(NEARBY.map((c) => nearestPlaces(p, c, 2 * M_PER_MILE).then((r) => [c, r[0]] as const))), 8000, "places").catch(() => null),
       withTimeout(floodStatus(p), 8000, "flood").then((r) => r[0]).catch(() => undefined),
       withTimeout(nearestBusyRoad(p, 1600), 8000, "roads").then((r) => r[0]).catch(() => undefined),
+      withTimeout(districtsAt(p), 8000, "school districts").then((r) => r[0]).catch(() => undefined),
     ]);
+    if (districts?.length) surroundings.push(`School district: ${describeDistricts(districts)} (Census Bureau boundary; the district serving the address, not a school's attendance zone)`);
     if (flood) surroundings.push(flood.kind === "high" ? `In FEMA high-risk flood zone ${flood.zone}` : flood.kind === "moderate" ? `FEMA zone ${flood.zone}, moderate flood risk` : flood.kind === "minimal" ? "Outside FEMA-mapped flood zones" : "Not covered by FEMA's digital flood maps");
     if (road !== undefined) surroundings.push(road ? `Nearest major road: ${road.name || road.kind}, ${dist(road.meters)}` : "No major road within a mile");
     if (places) {

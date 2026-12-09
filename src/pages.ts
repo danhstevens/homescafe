@@ -11,7 +11,7 @@ const PRIVACY = shell("Privacy", `<h1>Privacy</h1>
 <h2>What we keep</h2>
 <p>To save time and API calls, we cache results from data providers (listings, property records, routes, flood maps, places, geocoded addresses) for up to 30 days. Server logs record which tools ran, how long they took, and errors. We don't build profiles, sell data or show ads.</p>
 <h2>Who else sees it</h2>
-<p>To answer a search we send the area and the addresses or coordinates involved, never anything about you, to: RentCast (listings and property records), OpenStreetMap Nominatim (geocoding), OSRM and routing.openstreetmap.de (travel times), FEMA (flood maps), the US Census Bureau (roads), Google Street View and Esri (photos).</p>
+<p>To answer a search we send the area and the addresses or coordinates involved, never anything about you, to: RentCast (listings and property records), OpenStreetMap Nominatim (geocoding), OSRM and routing.openstreetmap.de (travel times), FEMA (flood maps), the US Census Bureau (roads and school district boundaries), Google Street View and Esri (photos).</p>
 <h2>Property records</h2>
 <p>Public property records can include owner names. We remove them before storing anything and never show them.</p>
 <h2>Contact</h2>

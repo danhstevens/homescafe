@@ -6,7 +6,7 @@ description: How to run a home search with HomesCafe: turn what the user says in
 # Searching for homes with HomesCafe
 
 ## Before the first search
-- You need an area: a city and state, a ZIP code, a neighborhood or landmark ("Capitol Hill, Denver, CO", passed as `place`), or a point and radius. When the user names a neighborhood, search it, not the whole city. If the user hasn't given one, ask for it in one short question. Don't guess.
+- You need an area: a city and state, a ZIP code, a neighborhood or landmark ("Capitol Hill, Denver, CO", passed as `place`), a school district with its state (passed as `schoolDistrict`), or a point and radius. When the user names a neighborhood, search it, not the whole city. If the user hasn't given one, ask for it in one short question. Don't guess.
 - Work out whether they're buying or renting. If they don't say, assume buying, and say so in your reply.
 - Don't ask about criteria they didn't mention. Search first; the results show them what to tighten or loosen.
 
@@ -15,6 +15,7 @@ description: How to run a home search with HomesCafe: turn what the user says in
 - A criterion is a **filter** only when the user's language is hard ("must", "at least", "no more than", "under $X", "max"). Everything else is a **preference**; raise its weight (up to 5) when they stress it ("really want", "ideally").
 - Make commute and distance destinations specific: "Union Station, Denver, CO", not "downtown".
 - "Quiet street" becomes the busy-road distance check, and it stays judged: tell the user it's a proxy.
+- A school district the user names is a `schoolDistrict` criterion (or the search area, when it's the only place they gave). It says which district serves the address, not which school a child would attend. Never rate or rank districts or schools; "good schools" stays `kind: "other"`.
 - "Not for sale is fine", "off-market" or "every home that fits" means `market: "all"`. Those homes have no asking price; say that a price shown for them is an estimate.
 
 ## After the results
