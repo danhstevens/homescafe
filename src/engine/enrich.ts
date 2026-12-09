@@ -105,7 +105,7 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
         const hit = res[i];
         if (!hit) return put(l, "missed", `No ${label} mapped within ${fmtMiles(searchMi * M_PER_MILE)} (OpenStreetMap)`);
         const mi = hit.meters / M_PER_MILE;
-        put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${hit.meters < 30 ? "on site" : `${fmtMiles(hit.meters)} straight line`} (OpenStreetMap)`, mi);
+        put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${hit.meters < 1 ? "inside its mapped outline" : `${fmtMiles(hit.meters)} straight line`} (OpenStreetMap)`, mi);
       });
       break;
     }

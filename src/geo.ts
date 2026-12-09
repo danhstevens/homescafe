@@ -126,3 +126,38 @@ export const fmtMiles = (m: number) => {
   const mi = m / M_PER_MILE;
   return mi < 0.1 ? `${Math.round(m / M_PER_FOOT).toLocaleString()} ft` : `${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi`;
 };
+
+/** Meters from p to an area given as rings of [lng, lat] (0 inside, holes excluded). */
+export function distanceToRings(p: LatLng, rings: [number, number][][]): number {
+  if (inRings(p, rings)) return 0;
+  let best = Infinity;
+  for (const ring of rings) {
+    const d = distanceToPath(p, ring.map(([lng, lat]) => ({ lat, lng })));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Douglas-Peucker on a ring of [lng, lat], tolerance in meters. Keeps the endpoints. */
+export function simplifyRing(ring: [number, number][], tolerance: number): [number, number][] {
+  if (ring.length <= 4) return ring;
+  const refLat = ring[0]![1];
+  const pts = ring.map(([lng, lat]) => project({ lat, lng }, refLat));
+  const keep = new Uint8Array(ring.length);
+  keep[0] = keep[ring.length - 1] = 1;
+  const stack: [number, number][] = [[0, ring.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [ax, ay] = pts[a]!, [bx, by] = pts[b]!;
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    let far = -1, farD = tolerance;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = pts[i]!;
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+      if (d > farD) { far = i; farD = d; }
+    }
+    if (far > 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  return ring.filter((_, i) => keep[i]);
+}

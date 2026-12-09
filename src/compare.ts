@@ -48,8 +48,8 @@ type Around = { flood?: FloodStatus; road?: RoadDistance; places: Map<PlaceCateg
 
 const NEARBY: PlaceCategory[] = ["grocery", "park", "school", "rail_station"];
 const NO_ROAD = 1e9;
-// Areas are measured to their bounding box, so 0 means inside the box, not necessarily inside the park.
-const dist = (m: number) => (m < 1 ? "Inside its mapped bounds" : m < 0.2 * M_PER_MILE ? `${Math.round(m / M_PER_FOOT).toLocaleString()} ft` : fmtMiles(m));
+// Areas are measured to their mapped outline, so 0 means the home sits inside it.
+const dist = (m: number) => (m < 1 ? "Inside its mapped outline" : m < 0.2 * M_PER_MILE ? `${Math.round(m / M_PER_FOOT).toLocaleString()} ft` : fmtMiles(m));
 /** Condo and apartment listings carry the whole building's lot. */
 const SHARED_LOT = new Set(["Condo", "Apartment"]);
 

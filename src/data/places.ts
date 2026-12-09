@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { cacheGet, cachePut, DAY } from "../cache.ts";
-import { bboxOf, distanceToBBox, expand, GridIndex, tilesFor, type BBox, type LatLng } from "../geo.ts";
+import { bboxOf, distanceToBBox, distanceToRings, expand, GridIndex, tilesFor, type BBox, type LatLng } from "../geo.ts";
 import { semaphore, singleFlight, UpstreamError } from "./http.ts";
 import { config } from "../config.ts";
 
@@ -41,6 +41,35 @@ export function categorize(tags: Tags): PlaceCategory | null {
   return null;
 }
 
+// --- Outlines ------------------------------------------------------------
+
+type Rings = [number, number][][];
+
+/** Outline rings of [lng, lat] packed as Float32 (about a meter of precision): [ringCount, ...ringLengths, lng, lat, ...]. */
+export function encodeRings(rings: Rings): Uint8Array {
+  const n = rings.reduce((t, r) => t + r.length * 2, 1 + rings.length);
+  const out = new Float32Array(n);
+  out[0] = rings.length;
+  let k = 1 + rings.length;
+  rings.forEach((r, i) => {
+    out[1 + i] = r.length;
+    for (const [lng, lat] of r) { out[k++] = lng; out[k++] = lat; }
+  });
+  return new Uint8Array(out.buffer);
+}
+
+export function decodeRings(blob: Uint8Array): Rings {
+  const f = new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
+  const rings: Rings = [];
+  let k = 1 + f[0]!;
+  for (let i = 0; i < f[0]!; i++) {
+    const ring: [number, number][] = [];
+    for (let j = 0; j < f[1 + i]!; j++, k += 2) ring.push([f[k]!, f[k + 1]!]);
+    rings.push(ring);
+  }
+  return rings;
+}
+
 // --- Local extract -------------------------------------------------------
 
 let local: Database | null | undefined;
@@ -66,12 +95,21 @@ function localCovers(b: BBox): boolean {
   return !!coverage && b.minLat >= coverage.minLat && b.maxLat <= coverage.maxLat && b.minLng >= coverage.minLng && b.maxLng <= coverage.maxLng;
 }
 
+/** Extracts built before outlines were stored have no places_shape table; their areas fall back to bounding boxes. */
+let hasShapes: boolean | undefined;
 function localItems(cat: PlaceCategory, b: BBox): Item[] {
-  return localDb()!.query<{ name: string; min_lat: number; max_lat: number; min_lng: number; max_lng: number }, [string, number, number, number, number]>(
-    `SELECT p.name, b.min_lat, b.max_lat, b.min_lng, b.max_lng FROM places_box b JOIN places p ON p.id = b.id
+  const db = localDb()!;
+  hasShapes ??= !!db.query("SELECT 1 FROM sqlite_master WHERE name = 'places_shape'").get();
+  return db.query<{ name: string; min_lat: number; max_lat: number; min_lng: number; max_lng: number; rings: Uint8Array | null }, [string, number, number, number, number]>(
+    `SELECT p.name, b.min_lat, b.max_lat, b.min_lng, b.max_lng, ${hasShapes ? "s.rings" : "NULL AS rings"}
+     FROM places_box b JOIN places p ON p.id = b.id ${hasShapes ? "LEFT JOIN places_shape s ON s.id = b.id" : ""}
      WHERE p.cat = ? AND b.max_lat >= ? AND b.min_lat <= ? AND b.max_lng >= ? AND b.min_lng <= ?`,
   ).all(cat, b.minLat, b.maxLat, b.minLng, b.maxLng)
-    .map((r) => ({ name: r.name, bbox: { minLat: r.min_lat, maxLat: r.max_lat, minLng: r.min_lng, maxLng: r.max_lng } }));
+    .map((r) => ({
+      name: r.name,
+      bbox: { minLat: r.min_lat, maxLat: r.max_lat, minLng: r.min_lng, maxLng: r.max_lng },
+      ...(r.rings ? { rings: decodeRings(r.rings) } : {}),
+    }));
 }
 
 // --- Overpass fallback ---------------------------------------------------
@@ -85,7 +123,7 @@ const TILE = 0.2;
 const gate = semaphore(2);
 const once = singleFlight<Item[]>();
 
-type Item = { name: string; bbox: BBox };
+type Item = { name: string; bbox: BBox; rings?: Rings };
 type OverpassElement = { type: string; lat?: number; lon?: number; bounds?: { minlat: number; minlon: number; maxlat: number; maxlon: number }; tags?: Record<string, string> };
 
 async function overpass(query: string): Promise<OverpassElement[]> {
@@ -131,9 +169,16 @@ function loadTile(cat: PlaceCategory, key: string, b: BBox): Promise<Item[]> {
 export type NearestPlace = { name: string; meters: number } | null;
 
 
+/** Meters from p to a place: its outline when stored, else its bounding box (exact for points). */
+export function distanceToItem(p: LatLng, it: Item): number {
+  const box = distanceToBBox(p, it.bbox);
+  return it.rings ? Math.max(box, distanceToRings(p, it.rings)) : box;
+}
+
 /**
  * Nearest mapped place of a category to each point, straight-line, searching up to
- * `maxMeters`. For areas like parks, distance is to the place's bounding box.
+ * `maxMeters`. Areas like parks are measured to their outline from the local extract;
+ * the Overpass fallback only has bounding boxes.
  */
 export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMeters: number): Promise<NearestPlace[]> {
   const bb = bboxOf(points);
@@ -148,7 +193,9 @@ export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMet
   return points.map((p) => {
     let best: NearestPlace = null;
     for (const it of index.near(p, rings)) {
-      const d = distanceToBBox(p, it.bbox);
+      // The box is never farther than the outline, so it rules out most candidates cheaply.
+      if (distanceToBBox(p, it.bbox) > Math.min(maxMeters, best?.meters ?? Infinity)) continue;
+      const d = distanceToItem(p, it);
       if (d <= maxMeters && (!best || d < best.meters)) best = { name: it.name || `Unnamed ${label}`, meters: d };
     }
     return best;
