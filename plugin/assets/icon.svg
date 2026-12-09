@@ -1,14 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="112" fill="#1F5F4A"/>
-  <!-- steam from the chimney: the "cafe" -->
-  <path d="M338 72c-18 20 18 36 0 58" fill="none" stroke="#F4E6CF" stroke-width="18" stroke-linecap="round"/>
-  <path d="M374 88c-14 16 14 28 0 46" fill="none" stroke="#F4E6CF" stroke-width="14" stroke-linecap="round" opacity=".7"/>
-  <!-- chimney -->
-  <rect x="320" y="150" width="44" height="78" rx="6" fill="#F4E6CF"/>
-  <!-- house -->
-  <path d="M96 262 256 128l160 134" fill="none" stroke="#F4E6CF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M140 250v152a24 24 0 0 0 24 24h184a24 24 0 0 0 24-24V250L256 154Z" fill="#F4E6CF"/>
-  <!-- door with a check: criteria met -->
-  <rect x="220" y="318" width="72" height="108" rx="10" fill="#1F5F4A"/>
-  <path d="M236 262l16 16 30-32" fill="none" stroke="#1F5F4A" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="28" transform="translate(4 -10)">
+    <!-- a coffee cup (the cafe) -->
+    <path d="M144 262h188v92a58 58 0 0 1-58 58h-72a58 58 0 0 1-58-58Z"/>
+    <path d="M332 286h20a40 40 0 0 1 0 80h-20"/>
+    <!-- under a roof (the homes) -->
+    <path d="M112 224 238 118l126 106"/>
+  </g>
 </svg>

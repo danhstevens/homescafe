@@ -1,3 +1,5 @@
+<img src="plugin/assets/icon.svg" width="88" height="88" alt="HomesCafe icon: a coffee cup under a roof">
+
 # HomesCafe
 
 [![CI](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml/badge.svg)](https://github.com/danhstevens/homescafe/actions/workflows/ci.yml)
@@ -141,8 +143,8 @@ ChatGPT ──MCP (Streamable HTTP)──▶ Bun server ──▶ RentCast, OSRM
 | `src/data/` | One module per data source, each cached and failing to "unknown" |
 | `src/compare.ts`, `src/details.ts` | Compare and home-details tools |
 | `widget/` | The ChatGPT widget |
-| `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter |
-| `plugin/` | Plugin manifest, icon and onboarding skill |
+| `scripts/` | Deploy, places extract build, smoke tests, demo warm-up, RentCast meter, icon rendering |
+| `plugin/` | Plugin manifest, icons (SVG sources; `scripts/icons.ts` renders the PNG and ICO) and onboarding skill |
 | `test/` | `bun test` suite (326 tests; no network, no API keys, no real cache) |
 
 ### Running it locally

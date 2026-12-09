@@ -3,7 +3,7 @@ import { config } from "./config.ts";
 /** Plain pages: the ones the plugin manifest links to, and what a browser sees at the server's address. */
 const shell = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · HomesCafe</title>
-<link rel="icon" href="/icon.svg"><style>body{font:16px/1.55 system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;color:#1d2a25}h1{font-size:26px}h2{font-size:18px;margin-top:28px}a{color:#1F5F4A}</style>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/icon-small.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><style>body{font:16px/1.55 system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;color:#1d2a25}h1{font-size:26px}h2{font-size:18px;margin-top:28px}a{color:#1F5F4A}</style>
 </head><body>${body}<p style="margin-top:40px;color:#667"><a href="https://github.com/danhstevens/homescafe">HomesCafe</a> is a prototype.</p></body></html>`;
 
 const PRIVACY = shell("Privacy", `<h1>Privacy</h1>
@@ -26,7 +26,7 @@ const TERMS = shell("Terms", `<h1>Terms of use</h1>
 <p>Don't use it to discriminate. It doesn't search by race, color, religion, national origin, sex, disability, familial status or source of income, and attempts to do so are declined.</p>`);
 
 // The MCP endpoint only speaks to MCP clients, so a person who opens the server in a browser lands here.
-const HOME = shell("A ChatGPT app for finding homes", `<h1>HomesCafe</h1>
+const HOME = shell("A ChatGPT app for finding homes", `<h1><img src="/icon.svg" width="44" height="44" alt="" style="vertical-align:-10px;margin-right:12px">HomesCafe</h1>
 <p>A ChatGPT app that finds US homes by any criteria: price and bedrooms, but also a commute at rush hour, flood zones, a trailhead nearby, a garage, a school district. Every home comes back with a receipt per criterion: met, missed or unknown, with the evidence.</p>
 <h2>Use it in ChatGPT</h2>
 <p>This address is a server for ChatGPT, not a website to search from. At <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a>, add a custom MCP server with this URL and no authentication:</p>

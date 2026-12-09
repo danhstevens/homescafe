@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- icon.svg drawn heavier and larger, for favicon and composer sizes (16-48px) -->
+  <rect width="512" height="512" rx="112" fill="#1F5F4A"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="46" transform="translate(17 -8)">
+    <path d="M114 268h208v90a66 66 0 0 1-66 66h-76a66 66 0 0 1-66-66Z"/>
+    <path d="M322 290h28a48 48 0 0 1 0 96h-28"/>
+    <path d="M80 224 218 104l138 120"/>
+  </g>
+</svg>

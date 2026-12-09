@@ -41,7 +41,7 @@
         ],
         "brandColor": "#1F5F4A",
         "logo": "./assets/icon.png",
-        "composerIcon": "./assets/icon.svg"
+        "composerIcon": "./assets/icon-small.svg"
       },
       "onboardingSkill": "./skills/home-search/SKILL.md"
     }

@@ -34,6 +34,9 @@ async function handleMcp(req: Request): Promise<Response> {
   }
 }
 
+const asset = (name: string, type: string) => () =>
+  new Response(Bun.file(`plugin/assets/${name}`), { headers: { "Content-Type": type, "Cache-Control": "public, max-age=86400" } });
+
 const httpServer = Bun.serve({
   port: config.port,
   idleTimeout: 120,
@@ -42,8 +45,12 @@ const httpServer = Bun.serve({
     "/": homePage,
     "/privacy": privacyPage,
     "/terms": termsPage,
-    "/icon.svg": () => new Response(Bun.file("plugin/assets/icon.svg"), { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }),
-    "/icon.png": () => new Response(Bun.file("plugin/assets/icon.png"), { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } }),
+    // The icons (scripts/icons.ts renders the PNG and ICO from the SVGs).
+    "/icon.svg": asset("icon.svg", "image/svg+xml"),
+    "/icon.png": asset("icon.png", "image/png"),
+    "/icon-small.svg": asset("icon-small.svg", "image/svg+xml"),
+    "/favicon.ico": asset("favicon.ico", "image/x-icon"),
+    "/apple-touch-icon.png": asset("apple-touch-icon.png", "image/png"),
     // Dev convenience: view the bare widget in a browser.
     "/widget-preview": async () => new Response(await widgetHtml(), { headers: { "Content-Type": "text/html" } }),
     // Dev only: widget + fake host running the demo search against this server.
