@@ -163,7 +163,8 @@ function Relaxations({ items, busy, onApply }: { items: Relaxation[]; busy: bool
       <span class="relax-title">What would open this up</span>
       {items.slice(0, 4).map((r) => (
         <button key={`${r.criterionId}-${r.label}`} class="relax-btn" disabled={busy} onClick={() => onApply(r)}>
-          {r.label} <span class="relax-n">+{r.adds.toLocaleString()}{r.atLeast ? "+" : ""}</span>
+          {r.label} {(r.adds > 0 || !r.unverified) && <span class="relax-n">+{r.adds.toLocaleString()}{r.atLeast ? "+" : ""}</span>}
+          {r.unverified ? <span class="relax-u" title="Would fit if their other must-haves check out (not looked up yet)">+{r.unverified.toLocaleString()} unverified</span> : null}
         </button>
       ))}
     </div>

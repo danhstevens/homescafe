@@ -130,6 +130,19 @@ test("homes that couldn't be verified don't make a short list long: relaxations 
   expect(r.narrowings).toEqual([]);
 });
 
+test("a relaxation counts what the headline would gain, and the homes it would add that aren't verified yet apart", () => {
+  // Three fit; six are over budget, and four of those haven't had their commute checked.
+  const homes = [
+    ...Array.from({ length: 3 }, (_, i) => home(`f${i}`, { price: 400_000 + i * 1_000 })),
+    ...Array.from({ length: 6 }, (_, i) => home(`x${i}`, { price: 640_000 + i * 1_000 })),
+  ];
+  const known = homes.filter((h) => !["x2", "x3", "x4", "x5"].includes(h.id));
+  const rows = evaluate(homes, ledger, "buy", { computed: computed(Object.fromEntries(known.map((h) => [h.id, 15]))) });
+  const r = buildResult(rows, ledger, "buy", "in Denver, CO", source);
+  expect(r.relaxations.find((x) => x.label === "Raise budget to $675K")).toMatchObject({ adds: 2, unverified: 4 });
+  expect(summarize(r)).toContain("- Raise budget to $675K: +2 homes confirmed, plus 4 not yet verified on another must-have");
+});
+
 test("a short list with nothing to loosen is never called plenty, and isn't told to narrow", () => {
   const r = search(3, 0);
   expect(r.relaxations).toEqual([]);

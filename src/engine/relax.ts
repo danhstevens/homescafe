@@ -9,7 +9,10 @@ import { isActive, nearWhat, type CheckSpec, type Criterion } from "./ledger.ts"
 export type Relaxation = {
   criterionId: string;
   label: string;
+  /** Homes it would add that are confirmed on every other must-have: what the headline count gains. */
   adds: number;
+  /** Homes it would add whose other must-haves aren't verified yet (a garage not looked up). */
+  unverified?: number;
   /** True when the listings fetch was narrowed by this filter, so more homes may exist. */
   atLeast?: boolean;
   /** Apply by replacing the criterion's check and label (step) or its mode (nice-to-have). */
@@ -106,13 +109,18 @@ export function relaxations(rows: Evaluated[], ledger: Criterion[], intent: "buy
     if (!solo.length) continue;
     const step = stepFor(c, intent);
     // A floor (a payment before tax) under the looser limit proves nothing: only whole figures are counted.
-    const stepAdds = step ? solo.filter((e) => { const r = receiptOf(e, c.id); return r?.value != null && !r.atLeast && step.passes(r.value); }).length : 0;
-    if (step && stepAdds > 0) out.push({ criterionId: c.id, label: step.label, adds: stepAdds, change: { check: step.check, label: relabel(c, step.check, intent) } });
-    if (!step || stepAdds < solo.length) {
-      out.push({ criterionId: c.id, label: `Make "${c.label}" a nice-to-have`, adds: solo.length, atLeast: narrowedBy.has(c.id) || undefined, change: { mode: "preference" } });
+    const stepped = step ? solo.filter((e) => { const r = receiptOf(e, c.id); return r?.value != null && !r.atLeast && step.passes(r.value); }) : [];
+    // Split into homes the headline would count and ones still waiting on another must-have.
+    const counts = (rows: Evaluated[]) => {
+      const sure = rows.filter((e) => e.unverified.length === 0).length;
+      return { adds: sure, ...(rows.length > sure ? { unverified: rows.length - sure } : {}) };
+    };
+    if (step && stepped.length > 0) out.push({ criterionId: c.id, label: step.label, ...counts(stepped), change: { check: step.check, label: relabel(c, step.check, intent) } });
+    if (!step || stepped.length < solo.length) {
+      out.push({ criterionId: c.id, label: `Make "${c.label}" a nice-to-have`, ...counts(solo), atLeast: narrowedBy.has(c.id) || undefined, change: { mode: "preference" } });
     }
   }
-  return out.sort((a, b) => b.adds - a.adds).slice(0, 6);
+  return out.sort((a, b) => b.adds - a.adds || (b.unverified ?? 0) - (a.unverified ?? 0)).slice(0, 6);
 }
 
 const numberOf = (k: CheckSpec): number | undefined =>

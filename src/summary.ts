@@ -107,7 +107,7 @@ function notOnTheMarket(r: SearchResult, home: HomeWording): string[] {
 /** Few homes: what would open the list up. Plenty: what would narrow it, and not to suggest loosening. */
 function waysToChangeTheList(r: SearchResult): string[] {
   if (r.relaxations.length) {
-    return ["What would open this up (real counts from this search):", ...r.relaxations.map((x) => `- ${x.label}: +${x.adds}${x.atLeast ? " or more" : ""} homes`)];
+    return ["What would open this up (real counts from this search):", ...r.relaxations.map((x) => `- ${x.label}: +${x.adds}${x.atLeast ? " or more" : ""} homes${x.unverified ? ` confirmed, plus ${x.unverified} not yet verified on another must-have` : ""}`)];
   }
   if (r.results.length < SCARCE_BELOW) return [];
   return [

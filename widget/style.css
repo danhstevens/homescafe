@@ -57,6 +57,7 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .relax-btn { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
 .relax-btn:hover:not(:disabled) { border-color: var(--accent); }
 .relax-n { color: var(--met); font-weight: 700; margin-left: 4px; }
+.relax-u { color: var(--muted); font-weight: 400; margin-left: 4px; font-size: 12px; }
 .narrow-n { color: var(--muted); font-weight: 600; margin-left: 4px; }
 
 /* cards */
