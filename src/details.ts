@@ -161,6 +161,9 @@ export async function homeDetails({ id, intent }: DetailsArgs): Promise<HomeDeta
   };
 }
 
+/** ChatGPT otherwise adds its own listing card from the web, whose photos can't load here. */
+export const DETAILS_REPLY_STYLE = "REPLY STYLE: the user sees this home in the HomesCafe widget, with its photos, map and these facts. Reply in a few sentences on what matters for their criteria. Don't add a listing card, photo gallery or listing details from the web (MLS number, listing date, agent): listing photos aren't licensed here, and the widget links to the listing for the user to open.";
+
 export function detailsText(d: HomeDetails): string {
   if (d.error) return d.error;
   const sec = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((s) => `- ${s}`)] : []);
@@ -172,5 +175,6 @@ export function detailsText(d: HomeDetails): string {
     ...sec("Surroundings (OpenStreetMap, FEMA, Census; straight-line distances)", d.surroundings),
     ...sec("Notes", d.notes),
     "Only state what's listed here; anything not listed is unknown.",
+    DETAILS_REPLY_STYLE,
   ].join("\n");
 }

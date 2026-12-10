@@ -3,7 +3,7 @@ import { FLOOD_CACHE } from "../src/data/flood.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { cachePut, DAY } from "../src/cache.ts";
 import type { Listing } from "../src/data/rentcast.ts";
-import { detailsText, homeDetails, rememberHome } from "../src/details.ts";
+import { DETAILS_REPLY_STYLE, detailsText, homeDetails, rememberHome } from "../src/details.ts";
 import { bboxOf, expand, M_PER_MILE, tilesFor, type LatLng } from "../src/geo.ts";
 import { stubRentcast } from "./rentcast-stub.ts";
 
@@ -90,7 +90,9 @@ test("a listed home: the listing, its public record, its price history and what'
     "- Park: Nathanael Greene Park, 0.4 mi",
     "- School: Unnamed school, 730 ft",
     "Only state what's listed here; anything not listed is unknown.",
+    DETAILS_REPLY_STYLE,
   ].join("\n"));
+  expect(detailsText(d)).toContain("Don't add a listing card, photo gallery or listing details from the web");
 
   expect(d).toMatchObject({ view: "details", id, status: "For sale", price: 325_000, notes: [] });
   expect(d.links.map((l) => l.label)).toEqual(["Search on Zillow", "Search on Google"]);
