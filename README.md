@@ -52,7 +52,7 @@ Three rules follow from that:
 
 ## Must-haves and nice-to-haves
 
-Each criterion is either a **filter** (must-have: homes that miss it are out) or a **preference** (nice-to-have: it raises a home's rank, weighted 1–5). The model only makes something a filter when you used hard language ("must", "at least", "under", "no more than"); everything else starts as a preference.
+Each criterion is either a **filter** (must-have: homes that miss it are out) or a **preference** (nice-to-have: it raises a home's rank, weighted 1–5). What you ask for plainly ("single-story homes with a pool under $900K") becomes a filter; something you soften ("ideally", "I'd prefer", "bonus if") becomes a preference. A must-have that leaves few homes isn't softened up front: the result offers to relax it, with counts.
 
 You can flip any criterion between the two, or remove it in the widget. The search re-runs without another chat turn, and refinements are served from cache.
 
