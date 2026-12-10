@@ -115,6 +115,21 @@ test("with a short list, relaxations show what would open it up", () => {
   expect(summarize(r)).toContain("the most useful trade-off with its count");
 });
 
+test("homes that couldn't be verified don't make a short list long: relaxations still show", () => {
+  // Three confirmed, a dozen whose commute couldn't be checked, five over budget.
+  const homes = [
+    ...Array.from({ length: 3 }, (_, i) => home(`f${i}`, { price: 400_000 + i * 1_000 })),
+    ...Array.from({ length: SCARCE_BELOW }, (_, i) => home(`u${i}`, { price: 450_000 + i * 1_000 })),
+    ...Array.from({ length: 5 }, (_, i) => home(`x${i}`, { price: 640_000 + i * 1_000 })),
+  ];
+  const known = homes.filter((h) => !h.id.startsWith("u"));
+  const rows = evaluate(homes, ledger, "buy", { computed: computed(Object.fromEntries(known.map((h) => [h.id, 15]))) });
+  const r = buildResult(rows, ledger, "buy", "in Denver, CO", source);
+  expect(r.totals).toMatchObject({ matches: 3 + SCARCE_BELOW, confirmed: 3 });
+  expect(r.relaxations.map((x) => x.label)).toContain("Raise budget to $675K");
+  expect(r.narrowings).toEqual([]);
+});
+
 test("a short list with nothing to loosen is never called plenty, and isn't told to narrow", () => {
   const r = search(3, 0);
   expect(r.relaxations).toEqual([]);

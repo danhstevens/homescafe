@@ -468,6 +468,8 @@ export function buildResult(
   evaluated = evaluated.filter((e) => !e.listing.offMarket);
   const matches = order(evaluated.filter((e) => e.misses.length === 0), by);
   const cards = byBuilding(matches);
+  // Scarce is about homes confirmed on every must-have: unverified ones aren't a list to choose from yet.
+  const scarce = byBuilding(matches.filter((e) => e.unverified.length === 0)).length < SCARCE_BELOW;
   const near = nearMissRows(evaluated, ledger);
   const byId = new Map(ledger.map((c) => [c.id, c]));
   // Peers are every listing fetched; if the fetch was limited to a price range, they're homes in that range.
@@ -499,8 +501,8 @@ export function buildResult(
       return priced(groupCard(g, { criterionId: c.id, label: c.label, evidence: r?.evidence ?? "", gap: gapText(c, r, intent) }));
     }),
     offMarket: byBuilding(off).slice(0, MAX_OFF).map((g) => groupCard(g)),
-    relaxations: cards.length < SCARCE_BELOW ? relaxations(evaluated, ledger, intent, narrowedBy) : [],
-    narrowings: cards.length < SCARCE_BELOW ? [] : narrowings(matches, ledger),
+    relaxations: scarce ? relaxations(evaluated, ledger, intent, narrowedBy) : [],
+    narrowings: scarce ? [] : narrowings(matches, ledger),
     anchors: [],
     extremes: extremesOf(matches, ledger, intent, pc),
     source,
