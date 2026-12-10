@@ -137,7 +137,7 @@ function replyStyle(r: SearchResult): string {
     : r.narrowings.length ? "the most useful way to narrow the list, with its count"
     : "one way to narrow or reorder the list if it's long";
   return `REPLY STYLE: the user already sees the HomesCafe widget with every home on a map, photos, receipts and editable criteria. Reply in a few sentences: 2-3 standout homes and why (from the receipts and price context), ${suggest}, and anything declined or not yet verified. Price context compares asking $/sqft with other listings in this search; it is not an appraisal, so don't call a home underpriced or a deal, say 'below the median $/sqft for similar listings here'. Don't rebuild the results as cards, tables or a map, and don't describe neighborhoods beyond what these results say.
-FOLLOW-UPS: to compare homes from this list, call compare_homes with their ids (it shows them side by side in the widget, with receipts); don't write your own comparison table. For more about one home, call get_home_details with its id. Both are served from this search, so they're quick.`;
+FOLLOW-UPS: to compare homes from this list, call compare_homes with their ids (it shows them side by side in the widget, with receipts); don't write your own comparison table. For more about one home, call get_home_details with its id. Both are served from this search, so they're quick. HomesCafe has no crime or safety data: don't offer it as a way to narrow the search, and don't call an area safe or unsafe.`;
 }
 
 type HomeWording = ReturnType<typeof homeWording>;
