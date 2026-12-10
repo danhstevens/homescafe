@@ -317,6 +317,10 @@ function Widget() {
     onTheme: setTheme, onDisplayMode: setMode,
   }), []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  // Inline, the host sizes the frame to the content, but ChatGPT's frame comes out a few
+  // pixels short and shows a scrollbar for them. Only fullscreen (a fixed height) scrolls,
+  // and so does the page itself outside a host (/dev/preview).
+  useEffect(() => { document.documentElement.classList.toggle("inline", mode === "inline" && window.parent !== window); }, [mode]);
 
   async function rerun(ledger: Criterion[], what: string, change: { market?: "listed" | "all"; order?: Order } = {}) {
     if (!data) return;

@@ -14,14 +14,15 @@ export function Photo({ home }: { home: HomeCard }) {
   const p = home.photos;
   const [kind, setKind] = useState<"sv" | "sat">(p?.streetView ? "sv" : "sat");
   const [failed, setFailed] = useState(false);
+  const [noStreet, setNoStreet] = useState(false);
   if (!p || failed) return <div class="photo photo-none">No photo</div>;
   const src = kind === "sv" && p.streetView ? p.streetView : p.satellite;
   return (
     <div class="photo">
       <img src={src} alt={`${kind === "sv" ? "Street view" : "Satellite view"} of ${home.address}`} loading="lazy"
-        onError={() => (kind === "sv" ? setKind("sat") : setFailed(true))} />
+        onError={() => (kind === "sv" ? (setNoStreet(true), setKind("sat")) : setFailed(true))} />
       {kind === "sat" && <span class="pin" aria-hidden="true" />}
-      {p.streetView && (
+      {p.streetView && !noStreet && (
         <button class="photo-toggle" onClick={() => setKind(kind === "sv" ? "sat" : "sv")}>
           {kind === "sv" ? "Satellite" : "Street"}
         </button>

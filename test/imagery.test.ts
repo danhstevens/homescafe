@@ -101,3 +101,27 @@ test("with no Street View key, or when the photo service is unreachable, the pro
   expect(down.status).toBe(502);
   expect(await down.text()).toBe("Image unavailable");
 });
+
+test("a Street View photo taken before the home was built isn't shown: it's the lot before, often another building", async () => {
+  config.googleKey = "google-test-key";
+  net = stubNet((url) => {
+    if (url.host !== "maps.googleapis.com") return undefined;
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2017-05" });
+    return image();
+  });
+
+  const before = await get(photoUrls(30.27116, -97.73153, 2021).streetView!);
+  expect(before.status).toBe(404);
+  expect(await before.text()).toBe("Street View predates the home");
+  const sameYear = await get(photoUrls(30.27116, -97.73153, 2017).streetView!);
+  expect(sameYear.status).toBe(404); // likely a construction site
+  expect(net.calls.map((c) => c.url.pathname)).toEqual(["/maps/api/streetview/metadata"]); // no billed request
+
+  expect((await get(photoUrls(30.27116, -97.73153, 1998).streetView!)).status).toBe(200);
+  expect((await get(photoUrls(30.27117, -97.73153).streetView!)).status).toBe(200); // year unknown: shown
+
+  // The year is signed, so it can't be dropped or changed to get the photo anyway.
+  const signed = photoUrls(30.27116, -97.73153, 2021).streetView!;
+  expect((await get(signed.replace("built=2021&", ""))).status).toBe(403);
+  expect((await get(signed.replace("built=2021", "built=1990"))).status).toBe(403);
+});

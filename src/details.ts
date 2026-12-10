@@ -155,7 +155,7 @@ export async function homeDetails({ id, intent }: DetailsArgs): Promise<HomeDeta
     address: home.formattedAddress,
     status, price: home.offMarket ? undefined : home.price, estimate: home.estimate,
     facts, features, sale, surroundings,
-    photos: home.latitude != null && home.longitude != null ? photoUrls(home.latitude, home.longitude) : undefined,
+    photos: home.latitude != null && home.longitude != null ? photoUrls(home.latitude, home.longitude, home.yearBuilt) : undefined,
     links: portalLinks(home),
     notes,
   };

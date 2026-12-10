@@ -94,7 +94,7 @@ function cardOf(h: Home): HomeCard {
     squareFootage: l.squareFootage, lotSize: l.lotSize, yearBuilt: l.yearBuilt, propertyType: l.propertyType,
     hoaFee: l.hoa?.fee, daysOnMarket: l.daysOnMarket, offMarket: l.offMarket, estimate: l.estimate,
     fit: 0, receipts: h.seen?.receipts ?? [], links: portalLinks(l),
-    photos: l.latitude != null && l.longitude != null ? photoUrls(l.latitude, l.longitude) : undefined,
+    photos: l.latitude != null && l.longitude != null ? photoUrls(l.latitude, l.longitude, l.yearBuilt) : undefined,
     priceContext: h.seen?.priceContext,
   };
 }

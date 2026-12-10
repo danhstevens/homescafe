@@ -182,7 +182,7 @@ function toCard(e: Evaluated, nearMiss?: NearMiss): HomeCard {
     fit: e.score,
     receipts: e.receipts,
     links: portalLinks(l),
-    photos: l.latitude != null && l.longitude != null ? photoUrls(l.latitude, l.longitude) : undefined,
+    photos: l.latitude != null && l.longitude != null ? photoUrls(l.latitude, l.longitude, l.yearBuilt) : undefined,
     nearMiss,
     ...(l.addressLine2 && l.addressLine1 ? { unit: l.addressLine2, building: l.addressLine1 } : {}),
   };

@@ -11,19 +11,25 @@ import { fetchJson } from "./http.ts";
 const secret = createHash("sha256").update(`homescafe-img|${config.googleKey || config.rentcastKey || "dev"}`).digest();
 
 const fmt = (n: number) => n.toFixed(5);
-const sig = (kind: string, lat: string, lng: string) => createHmac("sha256", secret).update(`${kind}|${lat}|${lng}`).digest("base64url").slice(0, 16);
+const sig = (kind: string, lat: string, lng: string, built = "") =>
+  createHmac("sha256", secret).update(`${kind}|${lat}|${lng}${built ? `|${built}` : ""}`).digest("base64url").slice(0, 16);
 
 export type Photos = { streetView?: string; satellite: string };
 
-export function photoUrls(lat: number, lng: number): Photos {
+/**
+ * `yearBuilt` rides along (signed) on the Street View URL: a panorama taken no later
+ * than the year the home was built shows the lot before it, often a different building.
+ */
+export function photoUrls(lat: number, lng: number, yearBuilt?: number): Photos {
   const la = fmt(lat), ln = fmt(lng);
-  const url = (kind: "sv" | "sat") => `${config.publicUrl}/img/${kind}/${la},${ln}.jpg?s=${sig(kind, la, ln)}`;
-  return { ...(config.googleKey ? { streetView: url("sv") } : {}), satellite: url("sat") };
+  const built = yearBuilt != null && Number.isInteger(yearBuilt) ? String(yearBuilt) : "";
+  const url = (kind: "sv" | "sat", b = "") => `${config.publicUrl}/img/${kind}/${la},${ln}.jpg?${b ? `built=${b}&` : ""}s=${sig(kind, la, ln, b)}`;
+  return { ...(config.googleKey ? { streetView: url("sv", built) } : {}), satellite: url("sat") };
 }
 
-function verify(kind: string, lat: string, lng: string, s: string | null): boolean {
+function verify(kind: string, lat: string, lng: string, s: string | null, built = ""): boolean {
   if (!s) return false;
-  const want = Buffer.from(sig(kind, lat, lng));
+  const want = Buffer.from(sig(kind, lat, lng, built));
   const got = Buffer.from(s);
   return want.length === got.length && timingSafeEqual(want, got);
 }
@@ -42,16 +48,19 @@ function remember(key: string, data: Uint8Array) {
 const jpeg = (data: Uint8Array, maxAge: number) =>
   new Response(data as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": "image/jpeg", "Cache-Control": `public, max-age=${maxAge}` } });
 
-async function streetView(lat: string, lng: string): Promise<Response> {
+async function streetView(lat: string, lng: string, built: string): Promise<Response> {
   if (!config.googleKey) return new Response("Street View not configured", { status: 404 });
   const key = `${lat},${lng}`;
-  const hit = memory.get(key);
-  if (hit && Date.now() - hit.at < MEMORY_MS) return jpeg(hit.data, 86400);
-
   const base = new URLSearchParams({ location: key, source: "outdoor", radius: "60", key: config.googleKey });
   const meta = await cached("sv-meta", key, 30 * DAY, () =>
-    fetchJson<{ status: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
+    fetchJson<{ status: string; date?: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
   if (meta.status !== "OK") return new Response("No Street View here", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+  // Metadata dates are "YYYY-MM". Taken in or before the year built, the photo shows the lot before this home.
+  const taken = Number(meta.date?.slice(0, 4));
+  if (built && taken && taken <= Number(built)) return new Response("Street View predates the home", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+
+  const hit = memory.get(key);
+  if (hit && Date.now() - hit.at < MEMORY_MS) return jpeg(hit.data, 86400);
 
   base.set("size", "640x400");
   base.set("fov", "80");
@@ -85,9 +94,10 @@ export async function handleImage(url: URL): Promise<Response> {
   const m = url.pathname.match(/^\/img\/(sv|sat)\/(-?\d+\.\d{5}),(-?\d+\.\d{5})\.jpg$/);
   if (!m) return new Response("Not found", { status: 404 });
   const [, kind, lat, lng] = m as unknown as [string, "sv" | "sat", string, string];
-  if (!verify(kind, lat, lng, url.searchParams.get("s"))) return new Response("Bad signature", { status: 403 });
+  const built = kind === "sv" ? url.searchParams.get("built") ?? "" : "";
+  if (!verify(kind, lat, lng, url.searchParams.get("s"), built)) return new Response("Bad signature", { status: 403 });
   try {
-    return kind === "sv" ? await streetView(lat, lng) : await satellite(lat, lng);
+    return kind === "sv" ? await streetView(lat, lng, built) : await satellite(lat, lng);
   } catch (err) {
     console.error("image proxy failed:", err);
     return new Response("Image unavailable", { status: 502 });

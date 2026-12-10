@@ -12,6 +12,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: transparent; }
+html.inline, html.inline body { overflow: hidden; }
 button { font: inherit; color: inherit; }
 button:disabled { opacity: .55; cursor: default; }
 .wrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
