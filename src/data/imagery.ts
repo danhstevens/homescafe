@@ -54,8 +54,10 @@ async function streetView(lat: string, lng: string, built: string): Promise<Resp
   const key = `${lat},${lng}`;
   const base = new URLSearchParams({ location: key, source: "outdoor", radius: "60", key: config.googleKey });
   const meta = await cached("sv-meta", key, 30 * DAY, () =>
-    fetchJson<{ status: string; date?: string; pano_id?: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
+    fetchJson<{ status: string; date?: string; pano_id?: string; copyright?: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
   if (meta.status !== "OK") return new Response("No Street View here", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+  // Without Google's own credit it's a photosphere someone uploaded, often inside a bar or shop.
+  if (!/Google/.test(meta.copyright ?? "")) return new Response("No Google Street View here", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
   // Metadata dates are "YYYY-MM". Taken in or before the year built, the photo shows the lot before this home.
   const taken = Number(meta.date?.slice(0, 4));
   if (built && taken && taken <= Number(built)) return new Response("Street View predates the home", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });

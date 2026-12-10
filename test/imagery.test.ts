@@ -100,7 +100,7 @@ test("Street View is asked whether it has a photo (free) before the photo itself
   config.googleKey = "google-test-key";
   net = stubNet((url) => {
     if (url.host !== "maps.googleapis.com") return undefined;
-    if (url.pathname.endsWith("/metadata")) return Response.json({ status: url.searchParams.get("location") === "38.70000,-121.70000" ? "OK" : "ZERO_RESULTS" });
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: url.searchParams.get("location") === "38.70000,-121.70000" ? "OK" : "ZERO_RESULTS", copyright: "© 2026 Google" });
     return image();
   });
 
@@ -135,7 +135,7 @@ test("a Street View photo taken before the home was built isn't shown: it's the 
   config.googleKey = "google-test-key";
   net = stubNet((url) => {
     if (url.host !== "maps.googleapis.com") return undefined;
-    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2017-05" });
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2017-05", copyright: "© 2026 Google" });
     return image();
   });
 
@@ -159,7 +159,7 @@ test("a house its owner had blurred in Street View falls back to satellite, and 
   config.googleKey = "google-test-key";
   net = stubNet((url) => {
     if (url.host !== "maps.googleapis.com") return undefined;
-    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05", pano_id: `pano-${url.searchParams.get("location")}` });
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05", copyright: "© 2026 Google", pano_id: `pano-${url.searchParams.get("location")}` });
     return image(url.searchParams.get("location") === "39.61630,-104.78560" ? BLURRED : JPEG);
   });
 
@@ -178,8 +178,21 @@ test("a photo the blur check can't read is still shown", async () => {
   quiet = spyOn(console, "warn").mockImplementation(() => {});
   net = stubNet((url) => {
     if (url.host !== "maps.googleapis.com") return undefined;
-    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05" });
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05", copyright: "© 2026 Google" });
     return image(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
   });
   expect((await get(photoUrls(39.6165, -104.7856).streetView!)).status).toBe(200);
+});
+
+test("a photosphere someone uploaded isn't shown as the home: it's often inside a bar or shop", async () => {
+  config.googleKey = "google-test-key";
+  net = stubNet((url) => {
+    if (url.host !== "maps.googleapis.com") return undefined;
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2017-07", copyright: "© Fabian Mach" });
+    return image();
+  });
+  const uploaded = await get(photoUrls(30.26453, -97.7322).streetView!);
+  expect(uploaded.status).toBe(404);
+  expect(await uploaded.text()).toBe("No Google Street View here");
+  expect(net.calls.map((c) => c.url.pathname)).toEqual(["/maps/api/streetview/metadata"]); // no billed request
 });
