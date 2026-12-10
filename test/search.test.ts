@@ -59,6 +59,16 @@ test("a must-have from public records is checked down the list, up to twice the 
   expect(summarize(r)).toContain("6 more haven't been checked yet (Pool come from public records, looked up one home at a time for the homes shown); they are not matches, so don't call them that.");
 });
 
+test("a must-have records can't settle doesn't stop the lookups at the first screen: they go on down the list", async () => {
+  const z = nextZip();
+  config.recordBudget = 30;
+  const listed = Array.from({ length: 40 }, (_, i) => home(z, i + 1));
+  // Records that don't describe features (common for condos): every home stays unknown, and on screen.
+  rentcast = stubRentcast((url) => (url.pathname === "/v1/listings/sale" ? page(listed, listed.length) : Response.json({ id: decodeURIComponent(url.pathname.split("/").pop()!) })));
+  await search(z, [must("Pool", { kind: "record", feature: "pool" })]);
+  expect(recordIds()).toHaveLength(40); // past the 25 on screen, within twice the budget
+});
+
 test("a nice-to-have from public records is looked up for one budget's worth of the homes shown", async () => {
   const z = nextZip();
   config.recordBudget = 3;

@@ -399,7 +399,14 @@ async function lookupShown(
   const index = new Map(evaluated.map((e, i) => [e.listing.id, i]));
   const tried = new Set<string>();
   for (let round = 0; round < opts.rounds && budget > 0 && !opts.enough?.(); round++) {
-    const want = shownRows(evaluated, ledger, by).map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, Math.min(budget, opts.perRound));
+    // Homes on screen first. Looking for enough confirmed homes, go on down the ranked list: a
+    // home whose record didn't settle it stays on screen, and would otherwise end the search there.
+    const rows = shownRows(evaluated, ledger, by);
+    if (opts.enough) {
+      const seen = new Set(rows.map((e) => e.listing.id));
+      rows.push(...order(evaluated.filter((e) => !e.listing.offMarket && e.misses.length === 0 && !seen.has(e.listing.id)), by));
+    }
+    const want = rows.map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, Math.min(budget, opts.perRound));
     if (!want.length) break;
     budget -= want.length;
     let failed = false;
