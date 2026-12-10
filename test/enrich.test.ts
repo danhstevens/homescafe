@@ -1,5 +1,6 @@
 // The computed checks: what each receipt says for commute, distance, places, flood and busy
 // roads, and what a search answers when a source is slow, down or doesn't know.
+import { FLOOD_CACHE } from "../src/data/flood.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { cachePut, DAY } from "../src/cache.ts";
 import type { Listing } from "../src/data/rentcast.ts";
@@ -136,7 +137,7 @@ test("flood: high risk fails, moderate risk passes unless asked to avoid it, and
     return { rings, bbox: { minLat, maxLat, minLng, maxLng } };
   };
   const homes = [home("in-the-floodway", 30.42, -91.18), home("on-the-fringe", 30.45, -91.15), home("high-ground", 30.48, -91.12), home("unmapped", 30.48, -91.02)];
-  seedTiles("flood", 0.1, homes.map((h) => ({ lat: h.latitude!, lng: h.longitude! })), 0, {
+  seedTiles(FLOOD_CACHE, 0.1, homes.map((h) => ({ lat: h.latitude!, lng: h.longitude! })), 0, {
     zones: [
       { zone: "AE", subtype: "FLOODWAY", sfha: true, ...sq(-91.19, 30.41, -91.17, 30.43) },
       { zone: "X", subtype: "0.2 PCT ANNUAL CHANCE FLOOD HAZARD", sfha: false, ...sq(-91.16, 30.44, -91.14, 30.46) },

@@ -11,6 +11,9 @@ import { fetchJson, semaphore, singleFlight } from "./http.ts";
  */
 const NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer";
 const TILE = 0.1;
+const ZONE_SIMPLIFY_DEG = 0.00005;
+/** The cache namespace for flood tiles; versioned when what a tile holds changes. */
+export const FLOOD_CACHE = "flood-v2";
 const gate = semaphore(3);
 const once = singleFlight<FloodTile>();
 
@@ -21,7 +24,7 @@ type FloodTile = { zones: Poly[]; panels: Panel[] };
 type EsriFeature = { attributes: Record<string, string | number | null>; geometry?: { rings: [number, number][][] } };
 type EsriResponse = { features?: EsriFeature[]; exceededTransferLimit?: boolean; error?: { message: string } };
 
-async function queryAll(layer: number, b: BBox, where: string, fields: string, precision: number): Promise<EsriFeature[]> {
+async function queryAll(layer: number, b: BBox, where: string, fields: string, precision: number, simplify?: number): Promise<EsriFeature[]> {
   const out: EsriFeature[] = [];
   for (let offset = 0; offset < 20_000; offset += 1000) {
     const p = new URLSearchParams({
@@ -29,6 +32,7 @@ async function queryAll(layer: number, b: BBox, where: string, fields: string, p
       geometryType: "esriGeometryEnvelope", inSR: "4326", spatialRel: "esriSpatialRelIntersects",
       where, outFields: fields, returnGeometry: "true", outSR: "4326", geometryPrecision: String(precision),
       orderByFields: "OBJECTID", resultOffset: String(offset), resultRecordCount: "1000", f: "json",
+      ...(simplify ? { maxAllowableOffset: String(simplify) } : {}),
     });
     const res = await gate(() => fetchJson<EsriResponse>("FEMA NFHL", `${NFHL}/${layer}/query?${p}`, { timeoutMs: 45_000, retries: 2 }));
     if (res.error) throw new Error(`FEMA NFHL: ${res.error.message}`);
@@ -41,9 +45,12 @@ async function queryAll(layer: number, b: BBox, where: string, fields: string, p
 const ringsBBox = (rings: [number, number][][]) => bboxOf(rings.flat().map(([lng, lat]) => ({ lat, lng })))!;
 
 function loadTile(key: string, b: BBox): Promise<FloodTile> {
-  return once(key, () => cached("flood", key, 30 * DAY, async () => {
+  return once(key, () => cached(FLOOD_CACHE, key, 30 * DAY, async () => {
     const [zones, panels] = await Promise.all([
-      queryAll(28, b, "SFHA_TF='T' OR ZONE_SUBTY LIKE '0.2 PCT%'", "FLD_ZONE,ZONE_SUBTY,SFHA_TF", 6),
+      // Zone outlines simplified to within ~5 m (about how precisely a listing's address is placed).
+      // At full detail a tile in New Orleans is 25 MB and over a million points, and FEMA's server
+      // often fails the query; simplified it's under 1 MB.
+      queryAll(28, b, "SFHA_TF='T' OR ZONE_SUBTY LIKE '0.2 PCT%'", "FLD_ZONE,ZONE_SUBTY,SFHA_TF", 6, ZONE_SIMPLIFY_DEG),
       queryAll(3, b, "1=1", "FIRM_PAN,EFF_DATE", 5),
     ]);
     return {

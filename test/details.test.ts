@@ -1,4 +1,5 @@
 // "Tell me more about this one": everything known about one home, and nothing that isn't.
+import { FLOOD_CACHE } from "../src/data/flood.ts";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { cachePut, DAY } from "../src/cache.ts";
 import type { Listing } from "../src/data/rentcast.ts";
@@ -30,7 +31,7 @@ function mapSurroundings(p: LatLng) {
   const tiles = (size: number, reach: number) => tilesFor(expand(bboxOf([p])!, reach), size);
   const at = (name: string, dLat: number) => ({ name, bbox: { minLat: p.lat + dLat, maxLat: p.lat + dLat, minLng: p.lng, maxLng: p.lng } });
   const sq = { rings: [[[-93.1, 37.0], [-93.0, 37.0], [-93.0, 37.1], [-93.1, 37.1], [-93.1, 37.0]]], bbox: { minLat: 37.0, maxLat: 37.1, minLng: -93.1, maxLng: -93.0 } };
-  for (const t of tiles(0.1, 0)) cachePut("flood", t.key, { zones: [{ zone: "AE", subtype: null, sfha: true, ...sq }], panels: [{ id: "29077C0339E", effective: null, ...sq }] }, DAY);
+  for (const t of tiles(0.1, 0)) cachePut(FLOOD_CACHE, t.key, { zones: [{ zone: "AE", subtype: null, sfha: true, ...sq }], panels: [{ id: "29077C0339E", effective: null, ...sq }] }, DAY);
   const road = [{ lat: p.lat + 0.004, lng: p.lng - 0.05 }, { lat: p.lat + 0.004, lng: p.lng + 0.05 }];
   for (const t of tiles(0.1, 1600)) cachePut("roads", t.key, [{ name: "James River Fwy", kind: "highway", path: road, bbox: bboxOf(road)! }], DAY);
   const places: Record<string, ReturnType<typeof at>[]> = { grocery: [at("Price Cutter", 0.0004)], park: [at("Nathanael Greene Park", 0.006)], school: [at("", 0.002)] };
