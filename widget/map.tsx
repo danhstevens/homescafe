@@ -8,7 +8,7 @@ import type { Criterion } from "../src/engine/ledger.ts";
  * price pin, plus the places the criteria are measured from (commute and distance
  * targets). Clicking a pin selects its card; hovering a card lifts its pin.
  */
-export type PinKind = "match" | "near" | "off";
+export type PinKind = "match" | "unsure" | "near" | "off";
 /** `tag` prefixes the pin's label, e.g. the column letter in a comparison. */
 export type Pin = { home: HomeCard; kind: PinKind; tag?: string };
 
@@ -26,7 +26,7 @@ function short(n: number, intent: "buy" | "rent") {
   return n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : `$${Math.round(n / 1000)}K`;
 }
 
-const baseZ = (kind: PinKind, major: boolean) => ({ off: 0, near: 100, match: 200 })[kind] + (major ? 500 : 0);
+const baseZ = (kind: PinKind, major: boolean) => ({ off: 0, near: 100, unsure: 150, match: 200 })[kind] + (major ? 500 : 0);
 
 function pinLabel(h: HomeCard, intent: "buy" | "rent") {
   if (h.units) return `${h.units.length} units`;
@@ -106,8 +106,9 @@ export function HomesMap({ pins, anchors, area, ledger, intent, theme, selected,
       pts.push(at);
     }
 
-    // Leading homes: the first few matches (or, with none, the first few near misses).
-    const lead = pins.filter((p) => p.kind === (pins.some((x) => x.kind === "match") ? "match" : "near")).slice(0, MAJOR);
+    // Leading homes: the first few matches (or, with none, unverified homes, then near misses).
+    const leadKind = (["match", "unsure", "near"] as const).find((k) => pins.some((x) => x.kind === k));
+    const lead = pins.filter((p) => p.kind === leadKind).slice(0, MAJOR);
     const major = new Set(lead.map((p) => p.home.id));
     for (const { home: h, kind, tag } of pins) {
       if (h.latitude == null || h.longitude == null) continue;
@@ -162,6 +163,7 @@ export function HomesMap({ pins, anchors, area, ledger, intent, theme, selected,
       <div ref={el} class="map" role="region" aria-label="Map of the homes shown" />
       <div class="map-legend" aria-hidden="true">
         {pins.some((p) => p.kind === "match" && !p.tag) && <span><i class="lg lg-match" />Fits</span>}
+        {pins.some((p) => p.kind === "unsure") && <span><i class="lg lg-unsure" />Unverified</span>}
         {pins.some((p) => p.kind === "near") && <span><i class="lg lg-near" />Misses one</span>}
         {pins.some((p) => p.kind === "off") && <span><i class="lg lg-off" />Not on the market</span>}
         {anchors.length > 0 && <span><i class="lg lg-anchor">★</i>{anchors.length === 1 ? "Your destination" : "Your places"}</span>}

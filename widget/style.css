@@ -142,6 +142,8 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .mk.major .mdot, .labels-all .mk .mdot, .mk.hot .mdot { display: none; }
 .k-near .mpin, .k-near .mdot { background: #fff; color: #555; border: 1.5px dashed #777; }
 .k-near .mpin::after { border-top-color: #777; }
+.k-unsure .mpin, .k-unsure .mdot { background: #6b6b6b; }
+.k-unsure .mpin::after { border-top-color: #6b6b6b; }
 .k-off .mpin, .k-off .mdot { background: #3D4A78; font-weight: 600; }
 .k-off .mpin::after { border-top-color: #3D4A78; }
 .mk.hot .mpin { transform: translate(-50%, calc(-100% - 5px)) scale(1.15); background: #1a1a1a; color: #fff; border: 1.5px solid #fff; }
@@ -167,6 +169,7 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; font-style: normal; }
 .lg-match { background: #138a5b; }
 .lg-near { background: #fff; border: 1.5px dashed #888; }
+.lg-unsure { background: #6b6b6b; }
 .lg-off { background: #3D4A78; }
 .lg-anchor { background: #1a1a1a; color: #ffd34d; font-size: 9px; line-height: 12px; text-align: center; border-radius: 50%; }
 .card { cursor: pointer; transition: box-shadow .12s, border-color .12s; }

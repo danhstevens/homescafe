@@ -21,6 +21,11 @@ const INLINE_CARDS = 6;
 
 
 const counts = (c: Criterion) => !c.declined && c.check.kind !== "other";
+/** A listed home with a must-have still unknown: unverified or not checked yet. */
+const unsure = (home: HomeCard, ledger: Criterion[]) => !home.nearMiss && home.receipts.some((r) => {
+  const c = ledger.find((x) => x.id === r.criterionId);
+  return r.status === "unknown" && !!c && counts(c) && c.mode === "filter";
+});
 
 /** "$425K–$599K", "2–3 bd": a range when the values read differently. */
 function range(vals: (number | undefined)[], fmt: (n: number) => string): string | undefined {
@@ -396,7 +401,8 @@ function Widget() {
   }
 
   const pins = useMemo<Pin[]>(() => !data ? [] : [
-    ...data.results.map((home) => ({ home, kind: "match" as const })),
+    // A home whose must-have couldn't be checked isn't shown as a fit (unknown is never a pass).
+    ...data.results.map((home) => ({ home, kind: unsure(home, data.ledger) ? "unsure" as const : "match" as const })),
     ...data.nearMisses.map((home) => ({ home, kind: "near" as const })),
     ...(data.query.market === "all" ? data.offMarket.map((home) => ({ home, kind: "off" as const })) : []),
   ], [data]);
