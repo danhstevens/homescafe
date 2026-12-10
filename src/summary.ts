@@ -30,6 +30,10 @@ function headline(r: SearchResult): string {
   const t = r.totals;
   const unverified = t.matches - t.confirmed - t.unchecked;
   const recordMust = r.ledger.filter((c) => isActive(c) && c.mode === "filter" && usesRecords(c.check)).map((c) => (c.check.kind === "payment" ? `property tax for "${c.label}"` : c.label));
+  if (!r.ledger.some((c) => isActive(c) && c.mode === "filter")) {
+    const prefs = r.ledger.some(isActive);
+    return `${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} ${r.areaLabel}. The user gave no must-haves, so all of them are in the list, ${prefs ? "ranked by the nice-to-haves" : "newest listing first"} (don't call them matches of anything).`;
+  }
   return `${t.confirmed} of ${t.inArea} active ${r.intent === "rent" ? "rentals" : "for-sale listings"} ${r.areaLabel} are CONFIRMED on every must-have (lead with this number).`
     + (t.unchecked ? ` ${t.unchecked} more haven't been checked yet${recordMust.length ? ` (${recordMust.join(", ")} come from public records, looked up one home at a time for the homes shown)` : ""}; they are not matches, so don't call them that.` : "")
     + (unverified ? ` ${unverified} more pass what's known but have a must-have we couldn't verify (unknown is not a pass; say so).` : "")

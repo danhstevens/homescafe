@@ -106,3 +106,17 @@ test("a named place whose surroundings couldn't all be fetched says homes in it 
   const whole = summarize(buildResult(rows, ledger, "buy", "in Denver, CO", { ...capped, fetchedAround: undefined }));
   expect(whole).toContain("Coverage: checked 2 of 2400 active listings in this area.");
 });
+
+test("at equal fit, a home ranks ahead of bare land", () => {
+  const prefs = normalizeLedger([{ label: "Garage", tier: "listed", mode: "preference", check: { kind: "record", feature: "garage" } }]);
+  // The land is newer on the market, which would otherwise put it first.
+  const rows = evaluate([home(9), home(1, { propertyType: "Land", bedrooms: undefined, bathrooms: undefined, squareFootage: undefined })], prefs, "buy", {});
+  expect(rank(rows).map((e) => e.listing.id)).toEqual(["h9", "h1"]);
+});
+
+test("with no must-haves, the count is every home in the area, not a number that met nothing", () => {
+  const prefs = normalizeLedger([{ label: "Garage", tier: "listed", mode: "preference", check: { kind: "record", feature: "garage" } }]);
+  const text = summarize(buildResult(evaluate([home(1), home(2)], prefs, "buy", {}), prefs, "buy", "within 0.5 mi of Sloan's Lake", source));
+  expect(text).toContain("2 active for-sale listings within 0.5 mi of Sloan's Lake. The user gave no must-haves");
+  expect(text).not.toContain("CONFIRMED on every must-have");
+});

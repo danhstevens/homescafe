@@ -251,6 +251,8 @@ export function rank(rows: Evaluated[]): Evaluated[] {
     a.unknowns - b.unknowns ||
     // At equal fit, listed homes first: they're the ones you can act on today.
     Number(!!a.listing.offMarket) - Number(!!b.listing.offMarket) ||
+    // Then a home before bare land ("Lots 29 & 30"): someone who asked only for land sees only land anyway.
+    Number(a.listing.propertyType === "Land") - Number(b.listing.propertyType === "Land") ||
     (a.listing.daysOnMarket ?? 9999) - (b.listing.daysOnMarket ?? 9999),
   );
 }

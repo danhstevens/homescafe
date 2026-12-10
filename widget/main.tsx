@@ -397,13 +397,16 @@ function Widget() {
   const all = data.query.market === "all";
   const kind = data.intent === "rent" ? "rentals" : "homes for sale";
   const off = data.source.offMarket;
+  const hasMust = data.ledger.some((c) => !c.declined && c.mode === "filter");
   const recordMust = data.ledger.filter((c) => !c.declined && c.mode === "filter" && (c.check.kind === "record" || c.check.kind === "payment"))
     .map((c) => (c.check.kind === "payment" ? `Property tax for “${c.label}”` : c.label));
   return (
     <div class={`wrap${busy ? " busy" : ""}`}>
       <div class="top">
         <div class="summary">
-          <strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} {data.areaLabel} meet every must-have
+          {hasMust
+            ? <><strong>{data.totals.confirmed.toLocaleString()}</strong> of {data.totals.inArea.toLocaleString()} {kind} {data.areaLabel} meet every must-have</>
+            : <><strong>{data.totals.inArea.toLocaleString()}</strong> {kind} {data.areaLabel}{data.ledger.some((c) => !c.declined) ? ", ranked by your nice-to-haves" : ""}</>}
           {data.totals.unchecked > 0 && <span class="unv-count">, plus {data.totals.unchecked.toLocaleString()} not checked yet</span>}
           {data.totals.matches - data.totals.confirmed - data.totals.unchecked > 0 && <span class="unv-count">, {(data.totals.matches - data.totals.confirmed - data.totals.unchecked).toLocaleString()} we couldn't verify</span>}
           {data.totals.unchecked > 0 && recordMust.length > 0 && <div class="coverage">{recordMust.join(" and ")} {recordMust.length > 1 ? "come" : "comes"} from public records, which we look up for the homes shown here.</div>}

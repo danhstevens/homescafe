@@ -258,7 +258,7 @@ test("a search of a neighborhood returns the homes inside its boundary, not ever
   // The user and the model are both told where that was, and the map gets the outline to draw.
   expect(r.data.areaLabel).toBe("in Elm Hill, Denver, CO");
   expect(r.data.area).toEqual({ rings: ELM_HILL.rings, note: "Homes inside the boundary OpenStreetMap maps for Elm Hill." });
-  expect(r.text).toStartWith("2 of 2 active for-sale listings in Elm Hill, Denver, CO are CONFIRMED on every must-have");
+  expect(r.text).toStartWith("2 active for-sale listings in Elm Hill, Denver, CO. The user gave no must-haves");
   expect(r.text).toContain("Search area: Homes inside the boundary OpenStreetMap maps for Elm Hill.");
   // The widget re-runs the search from the echoed query, so the place has to be in it as given.
   expect(r.data.query.area).toEqual({ place: "Elm Hill, Denver, CO" });
@@ -285,7 +285,7 @@ test("a search of a school district returns the homes inside its Census boundary
   expect(r.data.areaLabel).toBe("in Elm Valley School District 7, CO");
   const note = "Homes inside the Census Bureau's boundary for Elm Valley School District 7 (grades PK-12). That is the district serving the address, not a particular school's attendance zone.";
   expect(r.data.area).toEqual({ rings: [DISTRICTS[0]![1]], note });
-  expect(r.text).toStartWith("2 of 2 active for-sale listings in Elm Valley School District 7, CO are CONFIRMED on every must-have");
+  expect(r.text).toStartWith("2 active for-sale listings in Elm Valley School District 7, CO. The user gave no must-haves");
   expect(r.text).toContain(`Search area: ${note}`);
   expect(r.data.query.area).toEqual({ schoolDistrict: "Elm Valley", state: "CO" });
 });
