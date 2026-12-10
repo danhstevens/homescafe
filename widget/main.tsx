@@ -101,7 +101,7 @@ function Chip({ c, busy, onToggle, onRemove, onInfo, open }: {
             title={c.mode === "filter" ? "Must-have: homes that miss it are left out. Click to make it a nice-to-have." : "Nice-to-have: affects ranking only. Click to make it a must-have."}>
             {c.mode === "filter" ? "Must" : "Nice"}
           </button>}
-      <button class="chip-label" onClick={onInfo} aria-expanded={open} title="How this is checked">
+      <button class="chip-label" onClick={onInfo} aria-expanded={open} title="How this is checked, and options">
         {c.label}{(c.note || c.check.kind === "other") && <span class={`chip-flag${pending ? " warn" : ""}`}>{pending ? "!" : "?"}</span>}
       </button>
       <button class="chip-x" disabled={busy} onClick={onRemove} aria-label={`Remove ${c.label}`} title="Remove">×</button>
@@ -119,14 +119,16 @@ function Ledger({ ledger, busy, onChange }: { ledger: Criterion[]; busy: boolean
   const [info, setInfo] = useState<string | null>(null);
   if (!ledger.length) return null;
   const shown = ledger.find((c) => c.id === info);
+  const toggle = (id: string) => onChange(ledger.map((x) => (x.id === id ? { ...x, mode: x.mode === "filter" ? "preference" : "filter" } : x)));
+  const remove = (id: string) => onChange(ledger.filter((x) => x.id !== id));
   return (
     <div class="ledger-wrap">
       <div class="ledger" aria-label="Your criteria">
         {ledger.map((c) => (
           <Chip key={c.id} c={c} busy={busy} open={info === c.id}
             onInfo={() => setInfo(info === c.id ? null : c.id)}
-            onToggle={() => onChange(ledger.map((x) => (x.id === c.id ? { ...x, mode: x.mode === "filter" ? "preference" : "filter" } : x)))}
-            onRemove={() => onChange(ledger.filter((x) => x.id !== c.id))} />
+            onToggle={() => toggle(c.id)}
+            onRemove={() => remove(c.id)} />
         ))}
       </div>
       {shown && (
@@ -134,6 +136,15 @@ function Ledger({ ledger, busy, onChange }: { ledger: Criterion[]; busy: boolean
           <strong>{shown.label}</strong> · {TIER_TEXT[shown.tier]}{shown.proxy ? ` (proxy: ${shown.proxy})` : ""}
           {shown.method && <div>{shown.method}</div>}
           {shown.note && <div class="chip-note">{shown.note}</div>}
+          {/* The MUST/NICE word toggles too, but nothing says so on a touch screen: say it here. */}
+          <div class="chip-actions">
+            {!shown.declined && (
+              <button class="ghost" disabled={busy} onClick={() => toggle(shown.id)}>
+                {shown.mode === "filter" ? "Make it a nice-to-have" : "Make it a must-have"}
+              </button>
+            )}
+            <button class="ghost" disabled={busy} onClick={() => { setInfo(null); remove(shown.id); }}>Remove</button>
+          </div>
         </div>
       )}
     </div>

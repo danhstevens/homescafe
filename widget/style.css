@@ -45,6 +45,7 @@ span.chip-mode { padding: 4px 4px 4px 10px; }
 .chip.mode-filter .chip-mode { color: var(--fg); }
 .chip-flag { display: inline-block; margin-left: 5px; width: 15px; height: 15px; line-height: 15px; border-radius: 50%; background: var(--line); color: var(--fg); font-size: 10px; font-weight: 700; text-align: center; }
 .chip-flag.warn { background: var(--judged); color: #fff; }
+.chip-actions { display: flex; gap: 6px; margin-top: 8px; }
 .chip .chip-x { color: var(--muted); padding-right: 10px; }
 .chip-info { margin-top: 6px; font-size: 13px; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 .chip-info strong { color: var(--fg); }
