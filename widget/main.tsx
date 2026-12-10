@@ -259,7 +259,7 @@ function Card({ home, intent, ledger, openLink, selected, onPick, onHover, picke
         {notChecked.length > 0 && <div class="unverified-badge">Not checked yet: {notChecked.join(", ")}</div>}
         {checked.length > 0 && (
           <button class="receipt-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
-            <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · {open ? "hide receipt" : "show receipt"}
+            <span class="fit">{met} of {checked.length} met</span>{unknown ? ` · ${unknown} unknown` : ""} · <span class="rt-link">{open ? "hide receipt" : "show receipt"}</span>
           </button>
         )}
         {open && units && <div class="receipt-for">For {home.unit ?? "the best unit"}; location checks apply to the whole building.</div>}
