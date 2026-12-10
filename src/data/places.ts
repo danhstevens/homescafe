@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { cacheGet, cachePut, DAY } from "../cache.ts";
-import { bboxOf, distanceToBBox, distanceToRings, expand, GridIndex, tilesFor, type BBox, type LatLng } from "../geo.ts";
+import { bboxOf, center, distanceToBBox, distanceToRings, expand, GridIndex, tilesFor, type BBox, type LatLng } from "../geo.ts";
 import { semaphore, singleFlight, UpstreamError } from "./http.ts";
 import { config } from "../config.ts";
 
@@ -166,7 +166,8 @@ function loadTile(cat: PlaceCategory, key: string, b: BBox): Promise<Item[]> {
   }));
 }
 
-export type NearestPlace = { name: string; meters: number } | null;
+/** The nearest place, its distance, and where it is (the middle of its mapped box). */
+export type NearestPlace = { name: string; meters: number; at: LatLng } | null;
 
 // --- Names ----------------------------------------------------------------
 
@@ -230,7 +231,7 @@ export async function nearestPlaces(points: LatLng[], cat: PlaceCategory, maxMet
       // The box is never farther than the outline, so it rules out most candidates cheaply.
       if (distanceToBBox(p, it.bbox) > Math.min(maxMeters, best?.meters ?? Infinity)) continue;
       const d = distanceToItem(p, it);
-      if (d <= maxMeters && (!best || d < best.meters)) best = { name: it.name || `Unnamed ${label}`, meters: d };
+      if (d <= maxMeters && (!best || d < best.meters)) best = { name: it.name || `Unnamed ${label}`, meters: d, at: center(it.bbox) };
     }
     return best;
   });

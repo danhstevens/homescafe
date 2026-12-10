@@ -32,6 +32,15 @@ export function expand(b: BBox, meters: number): BBox {
   return { minLat: b.minLat - dLat, maxLat: b.maxLat + dLat, minLng: b.minLng - dLng, maxLng: b.maxLng + dLng };
 }
 
+const COMPASS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"] as const;
+
+/** Which way `to` lies from `from`, in eight compass words: "northeast". */
+export function compass(from: LatLng, to: LatLng): string {
+  const dy = to.lat - from.lat, dx = (to.lng - from.lng) * Math.cos(rad((from.lat + to.lat) / 2));
+  const deg = (Math.atan2(dx, dy) * 180) / Math.PI;
+  return COMPASS[Math.round(((deg + 360) % 360) / 45) % 8]!;
+}
+
 export function center(b: BBox): LatLng {
   return { lat: (b.minLat + b.maxLat) / 2, lng: (b.minLng + b.maxLng) / 2 };
 }

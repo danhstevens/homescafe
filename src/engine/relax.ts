@@ -165,7 +165,11 @@ export function gapText(c: Criterion, r: Receipt | undefined, intent: "buy" | "r
     }
     case "commute": return `${Math.max(1, Math.round(v - k.maxMinutes))} min over`;
     case "near":
-    case "distance": return `${(v - k.withinMiles).toFixed(1)} mi farther`;
+    case "distance": {
+      // A home just past the line would read "0.0 mi farther" in miles; say it in feet.
+      const d = v - k.withinMiles;
+      return d < 0.1 ? `${Math.max(50, Math.round((d * 5280) / 50) * 50)} ft farther` : `${d.toFixed(1)} mi farther`;
+    }
     case "busyRoad": return `${Math.round((k.minFeet - v) / 10) * 10} ft closer to a busy road`;
     case "payment": return `${r?.atLeast ? "at least " : ""}$${Math.max(1, Math.round(v - k.maxMonthly)).toLocaleString()}/mo over`;
     case "record": return k.feature === "propertyTax" && k.value != null && v > k.value ? `$${Math.round(v - k.value).toLocaleString()}/yr over` : undefined;

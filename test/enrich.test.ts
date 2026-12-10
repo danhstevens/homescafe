@@ -167,7 +167,10 @@ test("near a chain: only its branches count, and the ledger says which mapped na
   ], "grocery|");
 
   const { en, receipt } = await check(homes, { kind: "near", place: "grocery", withinMiles: 1, name: "trader joes" });
-  expect(receipt("by-trader-joes")).toMatchObject({ status: "met", evidence: "Trader Joe's, 0.4 mi straight line (OpenStreetMap)" });
+  // Every branch is "Trader Joe's", so the receipt says which way, and the map gets the branch.
+  expect(receipt("by-trader-joes")).toMatchObject({ status: "met", evidence: "Trader Joe's, 0.4 mi north, straight line (OpenStreetMap)" });
+  expect(en.branches.get("it")?.get("by-trader-joes")).toEqual({ label: "Trader Joe's", lat: 36.4558, lng: -115.45 });
+  expect(en.branches.get("it")?.has("across-town")).toBe(false);
   expect(receipt("across-town")).toMatchObject({ status: "missed", evidence: 'No grocery store named "trader joes" mapped within 2.5 mi (OpenStreetMap)' });
   expect(en.methods.get("it")).toBe('Nearest mapped grocery store named "trader joes", counting Trader Joe\'s, straight-line (OpenStreetMap)');
 });

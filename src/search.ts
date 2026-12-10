@@ -236,6 +236,8 @@ const nearGroups = (rows: Evaluated[], ledger: Criterion[]) => byBuilding(nearMi
 const MAX_RESULTS = 25;
 const MAX_NEAR = 6;
 const MAX_OFF = 12;
+/** Branches of a chain marked on the map, nearest the homes on screen first. */
+const MAX_BRANCHES = 6;
 /** Fewer matching homes (cards) than this is a short list, and worth showing how to open up. */
 export const SCARCE_BELOW = 12;
 /** Record lookups keep going until this many listed homes (cards) are confirmed on every must-have. */
@@ -291,6 +293,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   const query = { area: args.area, intent: args.intent, criteria: args.criteria, market: args.market, sort: by.sort, sortCriterion: by.criterionId };
   const ctx: Context = { records: new Map() };
   const anchors: Anchor[] = [];
+  let branchesBy = new Map<string, Map<string, { label: string; lat: number; lng: number }>>();
 
   // market "all": every home in the area from public records, not just what's listed.
   // Records carry garage/pool/stories, so record checks are free for all of them.
@@ -321,6 +324,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
       const a = en.anchors.get(c.id);
       if (a) anchors.push({ criterionId: c.id, label: a.label, lat: a.lat, lng: a.lng });
     }
+    branchesBy = en.branches;
   }
 
   const evaluated = evaluate(homes, ledger, args.intent, ctx);
@@ -346,6 +350,18 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   }
 
   const result = buildResult(evaluated, ledger, args.intent, where.label, source, narrowedBy(ledger, pre), query, by);
+  // A chain's branches go on the map: the ones nearest the homes on screen, not every one in the metro.
+  const onScreen = [...result.results, ...result.nearMisses, ...result.offMarket].flatMap((h) => [h.id, ...(h.units ?? []).map((u) => u.id)]);
+  for (const [criterionId, nearest] of branchesBy) {
+    const seen = new Set<string>();
+    for (const id of onScreen) {
+      const b = nearest.get(id);
+      const key = b && `${b.lat.toFixed(5)},${b.lng.toFixed(5)}`;
+      if (!b || seen.has(key!) || seen.size >= MAX_BRANCHES) continue;
+      seen.add(key!);
+      anchors.push({ criterionId, label: b.label, lat: b.lat, lng: b.lng });
+    }
+  }
   result.anchors = anchors;
   if (where.shape) result.area = { ...where.shape, ...(where.note ? { note: where.note } : {}) };
 

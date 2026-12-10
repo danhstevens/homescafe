@@ -6,7 +6,7 @@ import { floodStatus } from "../data/flood.ts";
 import { nearestBusyRoad } from "../data/roads.ts";
 import { nearestPlaces, PLACE_CATEGORIES, placesAreLocal } from "../data/places.ts";
 import { describeDistricts, districtsAt, matchDistricts, type District } from "../data/districts.ts";
-import { fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
+import { compass, fmtMiles, haversine, M_PER_FOOT, M_PER_MILE, type LatLng } from "../geo.ts";
 import { commuteMethod, isActive, nearMethod, RUSH_HOUR_FACTOR, type CheckOf, type Criterion } from "./ledger.ts";
 import type { ComputedReceipts, Receipt } from "./evaluate.ts";
 
@@ -23,6 +23,8 @@ export type Enrichment = {
   /** Resolved method text, e.g. naming the geocoded destination. */
   methods: Map<string, string>;
   anchors: Map<string, Place>;
+  /** For a chain ("near a Trader Joe's"): the branch nearest each home, by criterion id, then home id. */
+  branches: Map<string, Map<string, Place>>;
 };
 
 const COMPUTED_KINDS = new Set(["commute", "near", "distance", "flood", "busyRoad", "schoolDistrict"]);
@@ -45,7 +47,7 @@ export function needsEnrichment(ledger: Criterion[]) {
 }
 
 export async function enrich(listings: Listing[], ledger: Criterion[], focus: LatLng | undefined, budgetMs: number): Promise<Enrichment> {
-  const out: Enrichment = { computed: new Map(), pending: new Map(), methods: new Map(), anchors: new Map() };
+  const out: Enrichment = { computed: new Map(), pending: new Map(), methods: new Map(), anchors: new Map(), branches: new Map() };
   const crits = ledger.filter((c) => isActive(c) && COMPUTED_KINDS.has(c.check.kind));
   if (!crits.length || !listings.length) return out;
 
@@ -69,7 +71,7 @@ export async function enrich(listings: Listing[], ledger: Criterion[], focus: La
       : `Still loading ${SOURCE[c.check.kind]} for this area; ask again in a minute`);
   }
   // Copy what's in so far: a job that finishes late must not change a result we've already returned.
-  const snapshot: Enrichment = { computed: new Map([...out.computed].map(([id, m]) => [id, new Map(m)])), pending: out.pending, methods: out.methods, anchors: out.anchors };
+  const snapshot: Enrichment = { computed: new Map([...out.computed].map(([id, m]) => [id, new Map(m)])), pending: out.pending, methods: out.methods, anchors: out.anchors, branches: new Map([...out.branches].map(([id, m]) => [id, new Map(m)])) };
   return snapshot;
 }
 
@@ -134,11 +136,16 @@ async function run(c: Criterion, listings: Listing[], focus: LatLng | undefined,
         }
       }
       if (check.name) out.methods.set(c.id, nearMethod(check, [...new Set(res.flatMap((hit) => (hit ? [hit.name] : [])))].sort().slice(0, 4)));
+      const branches = new Map<string, Place>();
+      if (check.name) out.branches.set(c.id, branches);
       listings.forEach((l, i) => {
         const hit = res[i];
         if (!hit) return put(l, "missed", `No ${what} mapped within ${fmtMiles(searchMi * M_PER_MILE)} (OpenStreetMap)`);
         const mi = hit.meters / M_PER_MILE;
-        put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${hit.meters < 1 ? "inside its mapped outline" : `${fmtMiles(hit.meters)} straight line`} (OpenStreetMap)`, mi);
+        // A chain's branches share a name, so the direction says which one (and the map marks it).
+        const where = hit.meters < 1 ? "inside its mapped outline" : `${fmtMiles(hit.meters)}${check.name ? ` ${compass(pt(l), hit.at)},` : ""} straight line`;
+        if (check.name) branches.set(l.id, { label: hit.name, ...hit.at });
+        put(l, mi <= check.withinMiles ? "met" : "missed", `${hit.name}, ${where} (OpenStreetMap)`, mi);
       });
       break;
     }

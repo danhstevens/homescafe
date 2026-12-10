@@ -144,7 +144,7 @@ test("a chain with no branch near the homes is looked for across the metro befor
   expect(run.exitCode).toBe(0);
   const res = JSON.parse(run.stdout.toString().trim().split("\n").pop()!);
   // Nothing within the usual 2.5 mi, but there is one across town: a miss, with how far.
-  expect(res["Trader Joe's"].receipt).toMatchObject({ status: "missed", evidence: "Trader Joe's, 7.4 mi straight line (OpenStreetMap)" });
+  expect(res["Trader Joe's"].receipt).toMatchObject({ status: "missed", evidence: "Trader Joe's, 7.4 mi east, straight line (OpenStreetMap)" });
   expect(res["Trader Joe's"].method).toBe('Nearest mapped grocery store named "Trader Joe\'s", counting Trader Joe\'s, straight-line (OpenStreetMap)');
   // Nothing by that name within 25 mi: unknown.
   expect(res.Costco.receipt).toMatchObject({ status: "unknown", evidence: 'No grocery store named "Costco" is mapped within 25 mi of these homes (OpenStreetMap), so this can\'t be checked' });
