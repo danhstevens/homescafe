@@ -124,7 +124,7 @@ export function createServer() {
     "compare_homes",
     {
       title: "Compare homes",
-      description: "Compare 2-4 homes from search_homes results side by side, by id: price, size, beds/baths, price context ($/sqft vs similar listings, days on market), each of the user's criteria with the receipts from their latest search, public-record features (garage, pool, fireplace, stories, tax) and surroundings (flood zone, nearest major road, school district, grocery, park, school, rail station). Use for \"compare the first two\", \"which is better for us\", \"A vs B\". Shows a side-by-side table in the widget.",
+      description: "Compare 2-4 homes from search_homes results side by side, by id: price, size, beds/baths, price context ($/sqft vs similar listings, days on market), each of the user's criteria with the receipts from their latest search, public-record features (garage, pool, fireplace, stories, tax) and surroundings (flood zone, nearest major road, school district, grocery, park, school, rail station). Use for \"compare the first two\", \"which is better for us\", \"A vs B\", every time, instead of writing a comparison table yourself. Shows a side-by-side table in the widget.",
       inputSchema: CompareInput,
       annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false, idempotentHint: true },
       _meta: {
