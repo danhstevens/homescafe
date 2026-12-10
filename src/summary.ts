@@ -46,8 +46,21 @@ function searchArea(r: SearchResult): string[] {
   return [`Search area: ${r.area.note}${r.area.circle ? " Say so; the user can ask for a different distance." : ""}`];
 }
 
+/**
+ * RentCast returns records in its own order (by city, then address), so for a big place or district
+ * the records it can return may all lie outside it. That's "couldn't see", never "none fit".
+ */
+export function offMarketUnreached(r: SearchResult): boolean {
+  const off = r.source.offMarket;
+  return !!off && off.truncated && off.count === 0 && (off.fetched ?? 0) > 0;
+}
+
 function notOnTheMarketHeadline(r: SearchResult): string[] {
   const t = r.totals.offMarket;
+  const off = r.source.offMarket;
+  if (off && offMarketUnreached(r)) {
+    return [`Homes NOT ON THE MARKET couldn't be checked here: this area has ${off.totalAvailable} homes on record around it, and none of the ${off.fetched} the records provider returns fall inside it. Don't say none fit. Tell the user, and offer to look at homes not on the market in one ZIP or a small radius inside the area (e.g. within half a mile of a street or landmark they like).`];
+  }
   return t ? [`Also ${t.matches} of ${t.inArea} homes NOT ON THE MARKET (public records) miss no hard filter, ${t.confirmed} confirmed on every one; see the not-on-the-market list below.`] : [];
 }
 
@@ -123,7 +136,7 @@ function coverage(r: SearchResult): string[] {
   const lines: string[] = [];
   const off = r.source.offMarket;
   const aroundAPlace = r.source.fetchedAround != null;
-  if (off?.truncated) lines.push(aroundAPlace
+  if (off?.truncated && !offMarketUnreached(r)) lines.push(aroundAPlace
     ? `Coverage: only part of the ${off.totalAvailable} homes on record around this place could be fetched, so some homes in it may be missing. Use a ZIP or a smaller place to see every home.`
     : `Coverage: checked ${off.count} of ${off.totalAvailable} homes on record in this area. Use a ZIP or a smaller radius to see every home.`);
   if (r.source.truncated) lines.push(aroundAPlace

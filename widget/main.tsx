@@ -415,6 +415,8 @@ function Widget() {
   const all = data.query.market === "all";
   const kind = data.intent === "rent" ? "rentals" : "homes for sale";
   const off = data.source.offMarket;
+  // None of the records the provider could return lie inside the area: "couldn't see", not "none fit".
+  const unreached = !!off && off.truncated && off.count === 0 && (off.fetched ?? 0) > 0;
   const hasMust = data.ledger.some((c) => !c.declined && c.mode === "filter");
   const recordMust = data.ledger.filter((c) => !c.declined && c.mode === "filter" && (c.check.kind === "record" || c.check.kind === "payment"))
     .map((c) => (c.check.kind === "payment" ? `Property tax for “${c.label}”` : c.label));
@@ -472,19 +474,23 @@ function Widget() {
       )}
       {all && data.totals.offMarket && (
         <section class="near-wrap off-wrap">
-          <h3>Not on the market: {data.totals.offMarket.confirmed.toLocaleString()} fit every must-have
-            {data.totals.offMarket.matches > data.totals.offMarket.confirmed && <span class="unv-count">, {(data.totals.offMarket.matches - data.totals.offMarket.confirmed).toLocaleString()} more might</span>}
-          </h3>
+          {unreached
+            ? <h3>Not on the market: too many homes on record to check here</h3>
+            : <h3>Not on the market: {data.totals.offMarket.confirmed.toLocaleString()} fit every must-have
+              {data.totals.offMarket.matches > data.totals.offMarket.confirmed && <span class="unv-count">, {(data.totals.offMarket.matches - data.totals.offMarket.confirmed).toLocaleString()} more might</span>}
+            </h3>}
           <p class="section-note">
             From public records. You can't buy or rent these today, but they fit; worth watching or approaching the owner.
             {" "}Prices are automated estimates, not asking prices; homes without one can't be checked against a budget.
-            {off?.truncated ? (data.source.fetchedAround != null
+            {unreached
+              ? ` There are ${off!.totalAvailable.toLocaleString()} homes on record around this area, more than can be fetched, and none of the ones that could be are inside it. Ask for homes not on the market in one ZIP or within half a mile of a street you like.`
+              : off?.truncated ? (data.source.fetchedAround != null
               ? ` Only part of the ${off.totalAvailable.toLocaleString()} homes on record around this place could be fetched; a ZIP or a smaller place shows them all.`
               : ` Checked ${off.count.toLocaleString()} of ${off.totalAvailable.toLocaleString()} homes on record here; narrow to a ZIP or a smaller radius to see them all.`) : ""}
           </p>
           {data.offMarket.length > 0
             ? <Cards key={`o-${history.length}`} homes={data.offMarket} intent={data.intent} ledger={data.ledger} bridge={bridge} expanded={expanded} {...pick} />
-            : <div class="empty">None of the homes on record here fit every must-have.</div>}
+            : !unreached && <div class="empty">None of the homes on record here fit every must-have.</div>}
         </section>
       )}
       </div>

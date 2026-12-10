@@ -58,6 +58,20 @@ test("an unlisted home's estimate is never presented as an asking price", () => 
   expect(text).toContain("an estimate is never an asking price");
 });
 
+test("when none of the records that could be fetched lie inside a big area, homes not on the market are 'couldn't check', never 'none fit'", () => {
+  const rows = evaluate([home(1)], ledger, "buy", { computed: commute({ h1: 12 }) });
+  const unreached = buildResult(rows, ledger, "buy", "in Cupertino Union School District", { ...source, offMarket: { count: 0, totalAvailable: 94_864, truncated: true, fetched: 1_000 } });
+  const text = summarize(unreached);
+  expect(text).toContain("Homes NOT ON THE MARKET couldn't be checked here");
+  expect(text).toContain("Don't say none fit");
+  expect(text).not.toContain("0 of 0 homes NOT ON THE MARKET");
+  expect(text).not.toContain("Coverage: only part of the 94864 homes on record");
+
+  // An area that fits in what could be fetched, with nothing passing, is still an honest "none fit".
+  const small = summarize(buildResult(rows, ledger, "buy", "in 80202", { ...source, offMarket: { count: 0, totalAvailable: 0, truncated: false } }));
+  expect(small).toContain("Also 0 of 0 homes NOT ON THE MARKET");
+});
+
 test("at equal fit, the home with more room under the limit ranks first", () => {
   const homes = [home(1), home(2)];
   const rows = evaluate(homes, ledger, "buy", { computed: commute({ h1: 28, h2: 12 }) });

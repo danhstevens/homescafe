@@ -51,6 +51,7 @@ const httpServer = Bun.serve({
     "/icon-small.svg": asset("icon-small.svg", "image/svg+xml"),
     "/favicon.ico": asset("favicon.ico", "image/x-icon"),
     "/apple-touch-icon.png": asset("apple-touch-icon.png", "image/png"),
+    "/app-icon.png": asset("app-icon.png", "image/png"),
     // Dev convenience: view the bare widget in a browser.
     "/widget-preview": async () => new Response(await widgetHtml(), { headers: { "Content-Type": "text/html" } }),
     // Dev only: widget + fake host running the demo search against this server.

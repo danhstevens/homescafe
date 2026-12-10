@@ -163,7 +163,11 @@ export type SearchResult = {
     /** Named places: listings fetched from the circle around the place, before keeping those inside it. */
     fetchedAround?: number;
     /** market "all": homes from public records that aren't listed. */
-    offMarket?: { count: number; totalAvailable: number; truncated: boolean };
+    offMarket?: {
+      count: number; totalAvailable: number; truncated: boolean;
+      /** Records fetched before keeping those inside a named place or district; `count` is what's left. */
+      fetched?: number;
+    };
   };
   error?: string;
 };
@@ -307,7 +311,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
       ctx.records!.set(rec.id, rec);
       if (!listed.has(rec.id)) offMarket.push(recordToHome(rec));
     }
-    source.offMarket = { count: offMarket.length, totalAvailable: props.totalAvailable, truncated: props.truncated };
+    source.offMarket = { count: offMarket.length, totalAvailable: props.totalAvailable, truncated: props.truncated, ...(where.keep ? { fetched: props.records.length } : {}) };
   }
   const homes = [...listings, ...offMarket];
 
