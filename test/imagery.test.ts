@@ -1,6 +1,7 @@
 // Photos are proxied through this server so the Street View key stays here. The proxy only
 // serves coordinates this server signed, so it can't be used as a free image API.
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { deflateSync } from "node:zlib";
 import { config } from "../src/config.ts";
 import { handleImage, photoUrls } from "../src/data/imagery.ts";
 import { stubNet } from "./net-stub.ts";
@@ -10,8 +11,36 @@ let quiet: { mockRestore(): void } | undefined;
 const googleKeyWas = config.googleKey;
 afterEach(() => { net?.restore(); net = undefined; quiet?.mockRestore(); quiet = undefined; config.googleKey = googleKeyWas; });
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
-const image = () => new Response(JPEG, { headers: { "content-type": "image/jpeg" } });
+/** A real JPEG, 640x400: `pixel(x, y)` gives each pixel's grey level. */
+async function jpegOf(pixel: (x: number, y: number) => number): Promise<Uint8Array<ArrayBuffer>> {
+  const w = 640, h = 400;
+  const raw = new Uint8Array((w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = pixel(x, y);
+  const chunk = (type: string, data: Uint8Array) => {
+    const body = new Uint8Array([...new TextEncoder().encode(type), ...data]);
+    const out = new Uint8Array(12 + data.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length);
+    out.set(body, 4);
+    dv.setUint32(8 + data.length, Bun.hash.crc32(body));
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, w);
+  new DataView(ihdr.buffer).setUint32(4, h);
+  ihdr.set([8, 0, 0, 0, 0], 8); // 8-bit grey
+  const png = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...chunk("IHDR", ihdr), ...chunk("IDAT", deflateSync(raw)), ...chunk("IEND", new Uint8Array()),
+  ]);
+  return new Uint8Array(await new Bun.Image(png).jpeg({ quality: 85 }).bytes());
+}
+// Brick-like detail everywhere: an ordinary street photo.
+const detail = (x: number, y: number) => ((Math.floor(x / 6) + Math.floor(y / 4)) % 2 ? 70 : 180) + ((x * 7 + y * 13) % 23);
+const JPEG = await jpegOf(detail);
+// The same street with the house in the middle smoothed over, as Google blurs one on request.
+const BLURRED = await jpegOf((x, y) => (x > 120 && x < 560 && y > 30 && y < 320 ? 140 + Math.round(10 * Math.sin(x / 90)) : detail(x, y)));
+const image = (bytes: Uint8Array<ArrayBuffer> = JPEG) => new Response(bytes, { headers: { "content-type": "image/jpeg" } });
 const get = (href: string) => handleImage(new URL(href));
 
 test("a home gets a satellite photo always, and a Street View photo only when a key is configured", () => {
@@ -124,4 +153,33 @@ test("a Street View photo taken before the home was built isn't shown: it's the 
   const signed = photoUrls(30.27116, -97.73153, 2021).streetView!;
   expect((await get(signed.replace("built=2021&", ""))).status).toBe(403);
   expect((await get(signed.replace("built=2021", "built=1990"))).status).toBe(403);
+});
+
+test("a house its owner had blurred in Street View falls back to satellite, and the photo isn't bought again", async () => {
+  config.googleKey = "google-test-key";
+  net = stubNet((url) => {
+    if (url.host !== "maps.googleapis.com") return undefined;
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05", pano_id: `pano-${url.searchParams.get("location")}` });
+    return image(url.searchParams.get("location") === "39.61630,-104.78560" ? BLURRED : JPEG);
+  });
+
+  const blurred = await get(photoUrls(39.6163, -104.7856).streetView!);
+  expect(blurred.status).toBe(404);
+  expect(await blurred.text()).toBe("House blurred in Street View");
+  expect((await get(photoUrls(39.6163, -104.7856).streetView!)).status).toBe(404);
+  expect(net.calls.map((c) => c.url.pathname)).toEqual(["/maps/api/streetview/metadata", "/maps/api/streetview"]); // the billed photo, once
+
+  const clear = await get(photoUrls(39.6164, -104.7856).streetView!);
+  expect(clear.status).toBe(200); // the same street, house not blurred
+});
+
+test("a photo the blur check can't read is still shown", async () => {
+  config.googleKey = "google-test-key";
+  quiet = spyOn(console, "warn").mockImplementation(() => {});
+  net = stubNet((url) => {
+    if (url.host !== "maps.googleapis.com") return undefined;
+    if (url.pathname.endsWith("/metadata")) return Response.json({ status: "OK", date: "2023-05" });
+    return image(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  });
+  expect((await get(photoUrls(39.6165, -104.7856).streetView!)).status).toBe(200);
 });

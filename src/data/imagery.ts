@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { config } from "../config.ts";
-import { cached, DAY, getBlob, putBlob } from "../cache.ts";
+import { cached, cacheGet, cachePut, DAY, getBlob, putBlob } from "../cache.ts";
+import { looksBlurred } from "./blur.ts";
 import { fetchJson } from "./http.ts";
 
 /**
@@ -53,11 +54,15 @@ async function streetView(lat: string, lng: string, built: string): Promise<Resp
   const key = `${lat},${lng}`;
   const base = new URLSearchParams({ location: key, source: "outdoor", radius: "60", key: config.googleKey });
   const meta = await cached("sv-meta", key, 30 * DAY, () =>
-    fetchJson<{ status: string; date?: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
+    fetchJson<{ status: string; date?: string; pano_id?: string }>("Street View", `https://maps.googleapis.com/maps/api/streetview/metadata?${base}`));
   if (meta.status !== "OK") return new Response("No Street View here", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
   // Metadata dates are "YYYY-MM". Taken in or before the year built, the photo shows the lot before this home.
   const taken = Number(meta.date?.slice(0, 4));
   if (built && taken && taken <= Number(built)) return new Response("Street View predates the home", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+  // Only the verdict is kept (by panorama, so a new photo is looked at afresh), never the image.
+  const pano = meta.pano_id ?? key;
+  const blurred = () => new Response("House blurred in Street View", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+  if (cacheGet<boolean>("sv-blurred", pano)?.value) return blurred();
 
   const hit = memory.get(key);
   if (hit && Date.now() - hit.at < MEMORY_MS) return jpeg(hit.data, 86400);
@@ -67,6 +72,12 @@ async function streetView(lat: string, lng: string, built: string): Promise<Resp
   const res = await fetch(`https://maps.googleapis.com/maps/api/streetview?${base}`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) return new Response("Street View error", { status: 502 });
   const data = new Uint8Array(await res.arrayBuffer());
+  const isBlurred = await looksBlurred(data).catch((err: unknown) => {
+    console.warn("street view blur check failed:", err instanceof Error ? err.message : err);
+    return false;
+  });
+  cachePut("sv-blurred", pano, isBlurred, 30 * DAY);
+  if (isBlurred) return blurred();
   remember(key, data);
   return jpeg(data, 86400);
 }
