@@ -136,3 +136,18 @@ test("a monthly-payment must-have narrows the listings fetch by price and looks 
   expect(r.nearMisses.find((h) => h.id === idOf(z, 2))!.nearMiss!.gap).toBe("$221/mo over");
   expect(r.nearMisses.find((h) => h.id === idOf(z, 5))!.nearMiss!.gap).toBe("at least $377/mo over");
 });
+
+test("a parking space sold on its own isn't shown as a home; a unit that only sounds like one is", async () => {
+  const z = nextZip();
+  rentcast = stubRentcast(() => page([
+    home(z, 1, { addressLine2: "Unit 116", propertyType: "Condo" }),
+    home(z, 2, { addressLine2: "Unit PK099", bedrooms: undefined, bathrooms: undefined, squareFootage: undefined, price: 60_000 }),
+    home(z, 3, { addressLine2: "Unit PK7", propertyType: "Condo" }), // has beds and a size: a home, whatever the unit is called
+  ]));
+  const r = await search(z, [must("Under $750K", { kind: "field", field: "price", op: "<=", value: 750_000 })]);
+  const ids = [...r.results.flatMap((h) => [h.id, ...(h.units ?? []).map((u) => u.id)])];
+  expect(ids).toContain(idOf(z, 1));
+  expect(ids).toContain(idOf(z, 3));
+  expect(ids).not.toContain(idOf(z, 2));
+  expect(r.totals.inArea).toBe(2);
+});

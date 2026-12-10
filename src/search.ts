@@ -194,6 +194,16 @@ function toCard(e: Evaluated, nearMiss?: NearMiss): HomeCard {
  */
 type Group = { lead: Evaluated; rest: Evaluated[] };
 
+/**
+ * A parking or storage space sold on its own ("2960 Inca St, Unit PK099", $60K), which
+ * RentCast types as a home. Only when the listing also has no beds and no size, so a
+ * home is never dropped for its unit name alone.
+ */
+export function isParkingOrStorage(l: Listing): boolean {
+  return l.bedrooms == null && l.squareFootage == null
+    && /(?:^|[\s#])(?:PK|PKG|P-)\s*\d|\b(?:parking|storage|garage space)\b/i.test(l.addressLine2 ?? "");
+}
+
 export function buildingKey(l: Listing): string | undefined {
   if (!l.addressLine1 || !l.addressLine2) return undefined;
   return `${l.addressLine1.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${l.zipCode ?? l.city ?? ""}`;
@@ -276,7 +286,7 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
   const { need, want } = prefilterFor(ledger, args.intent);
   const fetched = await getListings(args.intent, area, need, want);
   const { fetchedAt, truncated, totalAvailable, pre } = fetched;
-  const listings = inPlace(fetched.listings);
+  const listings = inPlace(fetched.listings).filter((l) => !isParkingOrStorage(l));
   const source: SearchResult["source"] = { listingsFetchedAt: fetchedAt, truncated, totalAvailable, ...(where.keep ? { fetchedAround: fetched.listings.length } : {}) };
   const query = { area: args.area, intent: args.intent, criteria: args.criteria, market: args.market, sort: by.sort, sortCriterion: by.criterionId };
   const ctx: Context = { records: new Map() };

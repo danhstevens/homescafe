@@ -22,12 +22,13 @@ const INLINE_CARDS = 6;
 
 const counts = (c: Criterion) => !c.declined && c.check.kind !== "other";
 
-/** "$425K–$599K", "2–3 bd": a range when values differ. */
+/** "$425K–$599K", "2–3 bd": a range when the values read differently. */
 function range(vals: (number | undefined)[], fmt: (n: number) => string): string | undefined {
   const v = vals.filter((x): x is number => x != null);
   if (!v.length) return undefined;
   const lo = Math.min(...v), hi = Math.max(...v);
-  return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
+  const a = fmt(lo), b = fmt(hi);
+  return a === b ? a : `${a}–${b}`; // $549,500 and $550,000 are both "$550K"
 }
 const UNITS_SHOWN = 3;
 
