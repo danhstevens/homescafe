@@ -2,6 +2,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { DAY } from "../src/cache.ts";
 import { rentcastUsage } from "../src/data/quota.ts";
 import { getListings, RentCastError, type Area, type Listing, type Prefilter } from "../src/data/rentcast.ts";
+import { errorResult } from "../src/search.ts";
 import { page, stubRentcast } from "./rentcast-stub.ts";
 
 let stub: ReturnType<typeof stubRentcast> | undefined;
@@ -95,6 +96,28 @@ test("stops at the page limit and says the area was only partly covered", async 
   expect(stub.calls.length).toBe(2);
   expect(r).toMatchObject({ totalAvailable: 1800, truncated: true });
   expect(r.listings.length).toBe(1000);
+});
+
+test("once the first page gives the total, the other pages are fetched at the same time", async () => {
+  let inFlight = 0, most = 0;
+  stub = stubRentcast(async (url) => {
+    inFlight++; most = Math.max(most, inFlight);
+    if (offsetOf(url) > 0) await Bun.sleep(5);
+    inFlight--;
+    return page(homes(offsetOf(url), 500), 2000);
+  });
+  const r = await getListings("buy", anArea(), {}, {}, 4);
+  expect(stub.calls.map(offsetOf).sort((a, b) => a - b)).toEqual([0, 500, 1000, 1500]);
+  expect(most).toBe(3);
+  expect(r.listings.length).toBe(2000);
+});
+
+test("a listings page RentCast takes too long to answer is a timeout the model can explain, not a generic failure", async () => {
+  stub = stubRentcast(() => { throw new DOMException("The operation timed out.", "TimeoutError"); });
+  const err = await getListings("buy", anArea(), {}).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(RentCastError);
+  expect((err as RentCastError).status).toBe(504);
+  expect(errorResult(err, { intent: "buy" }).error).toStartWith("The listings provider took too long to answer for an area this size.");
 });
 
 test("a short first page is the whole answer, even without a total", async () => {

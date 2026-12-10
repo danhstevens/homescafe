@@ -100,9 +100,18 @@ function buildParams(area: Area, pre: Prefilter): URLSearchParams {
   return p;
 }
 
+/**
+ * A big radius (a whole school district) can take RentCast well over 20 seconds to answer,
+ * 11.6 s for Cherry Creek SD at best, so a page gets longer than other requests.
+ */
+const PAGE_TIMEOUT_MS = 45_000;
+
 async function fetchPage(intent: Intent, params: URLSearchParams): Promise<{ rows: Listing[]; total?: number }> {
   const path = intent === "buy" ? "/listings/sale" : "/listings/rental/long-term";
-  const res = await rentcastFetch(`${path}?${params}`);
+  const res = await rentcastFetch(`${path}?${params}`, { timeoutMs: PAGE_TIMEOUT_MS }).catch((err: unknown) => {
+    if (err instanceof Error && err.name === "TimeoutError") throw new RentCastError(`RentCast took over ${PAGE_TIMEOUT_MS / 1000} seconds to answer`, 504);
+    throw err;
+  });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new RentCastError(`RentCast ${res.status}: ${body.slice(0, 200)}`, res.status);
@@ -164,14 +173,25 @@ async function fetchListings(intent: Intent, area: Area, pre: Prefilter, maxPage
   params.set("includeTotalCount", "true");
   const key = listingsKey(intent, area, pre, maxPages);
   return cached("listings", key, 24 * HOUR, async () => {
-    const all: Listing[] = [];
-    let total = 0;
-    for (let page = 0; page < maxPages; page++) {
-      params.set("offset", String(page * PAGE));
-      const { rows, total: t } = await fetchPage(intent, params);
-      if (page === 0) total = t ?? rows.length;
-      all.push(...rows);
-      if (rows.length < PAGE || all.length >= total) break;
+    const at = (page: number) => { const p = new URLSearchParams(params); p.set("offset", String(page * PAGE)); return p; };
+    const first = await fetchPage(intent, at(0));
+    const all: Listing[] = [...first.rows];
+    let total = first.total ?? first.rows.length;
+    if (first.rows.length === PAGE) {
+      if (first.total != null) {
+        // The total says how many pages there are, so the rest go out together: a slow area
+        // then costs one slow request, not one per page.
+        const pages = Math.min(maxPages, Math.ceil(first.total / PAGE));
+        const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => fetchPage(intent, at(i + 1))));
+        for (const r of rest) all.push(...r.rows);
+      } else {
+        for (let page = 1; page < maxPages; page++) {
+          const { rows } = await fetchPage(intent, at(page));
+          all.push(...rows);
+          if (rows.length < PAGE) break;
+        }
+        total = all.length;
+      }
     }
     // Pages can overlap if listings shift between requests.
     const unique = [...new Map(all.map((l) => [l.id, l])).values()];

@@ -470,7 +470,9 @@ export function buildResult(
 
 export function errorResult(err: unknown, args: Partial<SearchArgs>): SearchResult {
   const msg = err instanceof UserError ? err.message
-    : err instanceof RentCastError ? (err.status === 429 ? "The listings provider is rate-limiting us; try again in a minute." : `Listings provider error: ${err.message}`)
+    : err instanceof RentCastError ? (err.status === 429 ? "The listings provider is rate-limiting us; try again in a minute."
+      : err.status === 504 ? "The listings provider took too long to answer for an area this size. Try again in a minute; if it fails again, search a city or ZIP code inside it (add a school district as a must-have to keep that limit)."
+      : `Listings provider error: ${err.message}`)
     : "Something went wrong running this search.";
   return {
     view: "results", query: { area: args.area ?? {}, intent: args.intent ?? "buy", criteria: args.criteria ?? [] },
