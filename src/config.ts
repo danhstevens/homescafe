@@ -11,8 +11,14 @@ export const config = {
   maxPages: Math.max(1, Number(process.env.RENTCAST_MAX_PAGES ?? 4)),
   /** Never call RentCast; serve only from cache. For demos and for protecting quota. */
   cacheOnly: process.env.CACHE_ONLY === "1",
-  /** How long a search waits for computed checks (commute, flood, places) before answering. */
+  /** The least a search waits for computed checks (commute, flood, places) before answering. */
   enrichBudgetMs: Number(process.env.ENRICH_BUDGET_MS ?? 20_000),
+  /**
+   * How far into a search computed checks may run when the rest was quick: a first search in a
+   * new area loads flood maps or drive times for longer than the minimum. Leaves room under
+   * ChatGPT's tool-call limit for record lookups and the answer.
+   */
+  enrichDeadlineMs: Number(process.env.ENRICH_DEADLINE_MS ?? 40_000),
   /** Max new RentCast property-record lookups (garage, pool, stories) per search. */
   recordBudget: Number(process.env.RENTCAST_RECORD_BUDGET ?? 30),
   /** Property-record pages (500 homes, 1 request each) per area for homes that aren't listed. */

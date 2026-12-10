@@ -279,6 +279,7 @@ async function screenedLedger(criteria: CriterionInput[]): Promise<Criterion[]> 
 }
 
 export async function runSearch(args: SearchArgs): Promise<SearchResult> {
+  const started = Date.now();
   // The fair-housing second opinion waits on the network too, so it runs while the area is looked up.
   const [where, ledger] = await Promise.all([resolveArea(args.area), screenedLedger(args.criteria)]);
   const area = where.fetch;
@@ -315,7 +316,9 @@ export async function runSearch(args: SearchArgs): Promise<SearchResult> {
     const candidates = evaluate(homes, ledger, args.intent).filter((e) => e.misses.length <= 1).map((e) => e.listing);
     const bb = bboxOf(candidates.map((l) => ({ lat: l.latitude!, lng: l.longitude! })));
     const focus: LatLng | undefined = area.kind === "radius" ? { lat: area.latitude, lng: area.longitude } : bb && center(bb);
-    const en = await enrich(candidates, ledger, focus, config.enrichBudgetMs);
+    // At least the minimum, and whatever's left before the deadline when the listings came quickly.
+    const waitMs = Math.max(config.enrichBudgetMs, config.enrichDeadlineMs - (Date.now() - started));
+    const en = await enrich(candidates, ledger, focus, waitMs);
     ctx.computed = en.computed;
     ctx.pending = en.pending;
     for (const c of ledger) {
