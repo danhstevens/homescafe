@@ -5,6 +5,7 @@ import { rememberHome, rememberSeen } from "./details.ts";
 import { AreaInput, resolveArea, UserError, type AreaShape } from "./area.ts";
 import { getListings, RentCastError, type Estimate, type Intent, type Listing, type Prefilter } from "./data/rentcast.ts";
 import { getRecord } from "./data/records.ts";
+import { rentcastUsage } from "./data/quota.ts";
 import { getEstimate, getProperties, recordToHome } from "./data/properties.ts";
 import { photoUrls, type Photos } from "./data/imagery.ts";
 import { portalLinks } from "./data/links.ts";
@@ -408,7 +409,8 @@ async function lookupShown(
     }
     const want = rows.map((e) => e.listing).filter((l) => !tried.has(l.id) && needs(l)).slice(0, Math.min(budget, opts.perRound));
     if (!want.length) break;
-    budget -= want.length;
+    // The budget is for paid requests: a home already in the cache costs nothing.
+    const spentBefore = rentcastUsage().used;
     let failed = false;
     await mapLimit(want, 5, async (l) => {
       tried.add(l.id);
@@ -420,6 +422,7 @@ async function lookupShown(
         console.error(`${what} lookup failed:`, err instanceof Error ? err.message : err);
       }
     });
+    budget -= rentcastUsage().used - spentBefore;
     for (const l of want) evaluated[index.get(l.id)!] = evaluateOne(l, ledger, intent, ctx);
     if (failed) break;
   }

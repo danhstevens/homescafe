@@ -2,6 +2,7 @@
 // listings themselves, for which homes, and what it answers when one fails.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { config } from "../src/config.ts";
+import { cachePut, DAY } from "../src/cache.ts";
 import type { Listing } from "../src/data/rentcast.ts";
 import { runSearch, type SearchArgs } from "../src/search.ts";
 import { summarize } from "../src/summary.ts";
@@ -67,6 +68,18 @@ test("a must-have records can't settle doesn't stop the lookups at the first scr
   rentcast = stubRentcast((url) => (url.pathname === "/v1/listings/sale" ? page(listed, listed.length) : Response.json({ id: decodeURIComponent(url.pathname.split("/").pop()!) })));
   await search(z, [must("Pool", { kind: "record", feature: "pool" })]);
   expect(recordIds()).toHaveLength(40); // past the 25 on screen, within twice the budget
+});
+
+test("records already cached don't use up the lookup budget", async () => {
+  const z = nextZip();
+  config.recordBudget = 3;
+  const listed = Array.from({ length: 12 }, (_, i) => home(z, i + 1));
+  // The best-ranked four were looked up by an earlier search, and have no pool.
+  for (const l of listed.slice(0, 4)) cachePut("record", l.id, { id: l.id, features: { pool: false } }, DAY);
+  rentcast = stubRentcast((url) => (url.pathname === "/v1/listings/sale" ? page(listed, listed.length) : Response.json({ id: decodeURIComponent(url.pathname.split("/").pop()!), features: { pool: false } })));
+  await search(z, [must("Pool", { kind: "record", feature: "pool" })]);
+  // Twice the budget is six paid lookups, after the four free ones.
+  expect(recordIds()).toEqual([5, 6, 7, 8, 9, 10].map((n) => idOf(z, n)));
 });
 
 test("a nice-to-have from public records is looked up for one budget's worth of the homes shown", async () => {
